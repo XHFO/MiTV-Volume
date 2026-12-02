@@ -236,7 +236,7 @@ import VolumeCore
         } else if !WindowRelocator.isTrusted {
             windowMoveMessage = "请在系统设置 → 隐私与安全性 → 辅助功能中允许“小米电视音量”"
         } else {
-            windowMoveMessage = "已开启：电视切离电脑输入并稳定后，窗口会移到指定显示器"
+            windowMoveMessage = "已开启：电视切离电脑输入后，现有与新开窗口都会归到指定显示器"
             applyWindowPolicy(for: sourceState, force: true)
         }
         menuMessage = windowMoveMessage
@@ -246,6 +246,10 @@ import VolumeCore
         guard let value = sender.representedObject as? Int else { return }
         preferences.windowMoveTargetDisplayID = UInt32(value)
         menuMessage = "窗口目标显示器已更新"
+        if preferences.windowMoveOnAway, let state = sourceState {
+            applyWindowPolicy(for: state, force: true)
+            if !windowMoveMessage.isEmpty { menuMessage = windowMoveMessage }
+        }
     }
     @objc private func openAccessibilitySettings() { WindowRelocator.openAccessibilitySettings() }
 
@@ -254,18 +258,26 @@ import VolumeCore
               let computer = preferences.computerInputID,
               let state else { return }
         let onComputer = state.identifier == computer
-        if !force, lastComputerInputActive == onComputer { return }
-        lastComputerInputActive = onComputer
-        if !onComputer {
-            guard WindowRelocator.isTrusted else {
-                windowMoveMessage = "电视已离开电脑输入，但缺少辅助功能权限"
-                return
-            }
-            windowRelocator.moveAllWindows(toTargetDisplayID: preferences.windowMoveTargetDisplayID)
-            windowMoveMessage = windowRelocator.lastMessage
-        } else if preferences.windowRestoreOnReturn {
+        let changed = lastComputerInputActive != onComputer
+        // While away: keep enforcing so newly opened windows are relocated too.
+        // On computer: only restore when the input just returned (or forced).
+        if onComputer {
+            lastComputerInputActive = true
+            guard changed || force, preferences.windowRestoreOnReturn else { return }
             guard WindowRelocator.isTrusted else { return }
             windowRelocator.restoreMovedWindows()
+            windowMoveMessage = windowRelocator.lastMessage
+            return
+        }
+        lastComputerInputActive = false
+        guard WindowRelocator.isTrusted else {
+            if changed || force {
+                windowMoveMessage = "电视已离开电脑输入，但缺少辅助功能权限"
+            }
+            return
+        }
+        windowRelocator.moveAllWindows(toTargetDisplayID: preferences.windowMoveTargetDisplayID)
+        if force || changed || windowRelocator.lastMovedCount > 0 {
             windowMoveMessage = windowRelocator.lastMessage
         }
     }
@@ -378,7 +390,10 @@ import VolumeCore
             var nextDiscovery = Date.distantPast
             let defaults = UserDefaults.standard
             while !Task.isCancelled {
-                let wantsStatus = self.preferences.sourceSwitchEnabled || self.menuOpen || self.preferences.xhflowToken != nil
+                let wantsStatus = self.preferences.sourceSwitchEnabled
+                    || self.preferences.windowMoveOnAway
+                    || self.menuOpen
+                    || self.preferences.xhflowToken != nil
                 if !wantsStatus {
                     stable.observe(nil); self.sourceState = nil
                     do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }

@@ -21,6 +21,7 @@ import VolumeCore
 
     private var snapshots: [Snapshot] = []
     private(set) var lastMessage = ""
+    private(set) var lastMovedCount = 0
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -112,16 +113,27 @@ import VolumeCore
 
                 let title = stringValue(window, kAXTitleAttribute as CFString) ?? app.localizedName ?? ""
                 let role = stringValue(window, kAXRoleAttribute as CFString) ?? ""
-                saved.append(Snapshot(pid: app.processIdentifier, title: title, role: role, frame: frame))
+                let snap = Snapshot(pid: app.processIdentifier, title: title, role: role, frame: frame)
 
                 let destination = WindowPlacement.relocatedFrame(window: frame, from: host.frame, to: target.frame)
-                if setFrame(window, destination) { moved += 1 }
+                if setFrame(window, destination) {
+                    moved += 1
+                    // Keep the first known original frame for restore; do not replace on later sweeps.
+                    if !snapshots.contains(where: { $0.pid == snap.pid && $0.title == snap.title && $0.role == snap.role }) {
+                        saved.append(snap)
+                    }
+                }
             }
         }
 
-        if moved > 0 { snapshots = saved }
+        if !saved.isEmpty { snapshots.append(contentsOf: saved) }
+        lastMovedCount = moved
         let targetName = target.localizedName.isEmpty ? "目标显示器" : target.localizedName
-        lastMessage = moved > 0 ? "已将 \(moved) 个窗口移到\(targetName)" : "没有可移动的普通窗口"
+        if moved > 0 {
+            lastMessage = "已将 \(moved) 个窗口移到\(targetName)（切离期间会继续归位新窗口）"
+        } else {
+            lastMessage = "窗口已在\(targetName)；切离期间新开窗口也会自动归位"
+        }
     }
 
     func restoreMovedWindows() {
