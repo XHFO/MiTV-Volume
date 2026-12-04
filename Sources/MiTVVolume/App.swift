@@ -155,6 +155,9 @@ import VolumeCore
         if preferences.windowMoveOnAway && !WindowRelocator.isTrusted {
             add("在系统设置中允许辅助功能…", to: source, action: #selector(openAccessibilitySettings))
         }
+        if preferences.windowMoveOnAway && WindowRelocator.isStageManagerEnabled {
+            add("已检测到台前调度：建议关闭或仅在切源时搬一次", to: source)
+        }
         if !windowMoveMessage.isEmpty { add(windowMoveMessage, to: source) }
         let device = submenu("音频设备外观", in: menu)
         add("自定义设备名称…", to: device, action: #selector(renameDevice))
@@ -236,7 +239,9 @@ import VolumeCore
         } else if !WindowRelocator.isTrusted {
             windowMoveMessage = "请在系统设置 → 隐私与安全性 → 辅助功能中允许“小米电视音量”"
         } else {
-            windowMoveMessage = "已开启：电视切离电脑输入后，现有与新开窗口都会归到指定显示器"
+            windowMoveMessage = WindowRelocator.isStageManagerEnabled
+                ? "已开启。检测到台前调度：仅在切源时搬窗，新窗口仍可能落在台前当前屏"
+                : "已开启：电视切离电脑输入后，现有与新开窗口都会归到指定显示器"
             applyWindowPolicy(for: sourceState, force: true)
         }
         menuMessage = windowMoveMessage
@@ -259,8 +264,8 @@ import VolumeCore
               let state else { return }
         let onComputer = state.identifier == computer
         let changed = lastComputerInputActive != onComputer
-        // While away: keep enforcing so newly opened windows are relocated too.
-        // On computer: only restore when the input just returned (or forced).
+        // Stage Manager fights continuous AX moves; only relocate on edge / force.
+        let stageManager = WindowRelocator.isStageManagerEnabled
         if onComputer {
             lastComputerInputActive = true
             guard changed || force, preferences.windowRestoreOnReturn else { return }
@@ -276,8 +281,11 @@ import VolumeCore
             }
             return
         }
+        if stageManager && !(changed || force) {
+            return
+        }
         windowRelocator.moveAllWindows(toTargetDisplayID: preferences.windowMoveTargetDisplayID)
-        if force || changed || windowRelocator.lastMovedCount > 0 {
+        if force || changed || windowRelocator.lastMovedCount > 0 || stageManager {
             windowMoveMessage = windowRelocator.lastMessage
         }
     }

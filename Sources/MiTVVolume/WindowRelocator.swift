@@ -25,6 +25,11 @@ import VolumeCore
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
+    /// Stage Manager owns window placement strips; continuous AX moves fight it.
+    static var isStageManagerEnabled: Bool {
+        UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") == true
+    }
+
     @discardableResult
     static func requestTrust() -> Bool {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -129,8 +134,11 @@ import VolumeCore
         if !saved.isEmpty { snapshots.append(contentsOf: saved) }
         lastMovedCount = moved
         let targetName = target.localizedName.isEmpty ? "目标显示器" : target.localizedName
+        let stageNote = Self.isStageManagerEnabled ? "；台前调度开启时系统可能再次改排窗口" : ""
         if moved > 0 {
-            lastMessage = "已将 \(moved) 个窗口移到\(targetName)（切离期间会继续归位新窗口）"
+            lastMessage = "已将 \(moved) 个窗口移到\(targetName)" + stageNote
+        } else if Self.isStageManagerEnabled {
+            lastMessage = "目标为\(targetName)。台前调度开启时，新窗口常由系统落在当前台前屏，稳定性较差"
         } else {
             lastMessage = "窗口已在\(targetName)；切离期间新开窗口也会自动归位"
         }
