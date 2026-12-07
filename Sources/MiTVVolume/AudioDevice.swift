@@ -1,5 +1,6 @@
 import Foundation
 import CoreAudio
+import AudioToolbox
 import VolumeCore
 
 @MainActor final class ProxyDevice: VolumeDevice {
@@ -78,6 +79,22 @@ import VolumeCore
         if code == kAudioHardwareIllegalOperationError { return false }
         try Self.check(code)
         return true
+    }
+
+    /// User-originated volume change (menu slider / keys). Bumps the driver
+    /// revision so `VolumeSync` treats it as a new command toward the TV.
+    func setUserVolume(_ scalar: Float) throws {
+        let id = try Self.lookup(Self.uid)
+        var value = min(1, max(0, scalar))
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        try Self.check(AudioObjectSetPropertyData(
+            id, &addr, 0, nil,
+            UInt32(MemoryLayout.size(ofValue: value)), &value
+        ))
     }
     static func configure(outputUID: String) throws {
         _ = try lookup(outputUID)

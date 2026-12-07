@@ -61,6 +61,7 @@ public struct VolumeError: LocalizedError {
     public private(set) var status = "正在连接电视…"
     public private(set) var connected = false
     public var hasPendingTarget: Bool { target != nil }
+    public var currentVolume: TVVolume? { actual }
 
     public init(device: VolumeDevice, tv: VolumeTV, quietInterval: TimeInterval = 0,
                 now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {

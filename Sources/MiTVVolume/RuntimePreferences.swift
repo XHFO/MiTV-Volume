@@ -53,7 +53,7 @@ import VolumeCore
         get { defaults.string(forKey: "FallbackOutputUID") }
         set { defaults.set(newValue, forKey: "FallbackOutputUID") }
     }
-    /// Pairing token for the television XHFlow configuration server. Never log this value.
+    /// Optional legacy QR token. Same-LAN auto-connect no longer requires it.
     var xhflowToken: String? {
         get {
             let value = defaults.string(forKey: "XHFlowToken")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,6 +64,19 @@ import VolumeCore
             let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let trimmed, !trimmed.isEmpty { defaults.set(trimmed, forKey: "XHFlowToken") }
             else { defaults.removeObject(forKey: "XHFlowToken") }
+        }
+    }
+    /// Manual XH 光流 host override. nil → use the selected television IP.
+    var xhflowManualHost: String? {
+        get {
+            let value = defaults.string(forKey: "XHFlowManualHost")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let value, !value.isEmpty else { return nil }
+            return value
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty { defaults.set(trimmed, forKey: "XHFlowManualHost") }
+            else { defaults.removeObject(forKey: "XHFlowManualHost") }
         }
     }
     var deviceIconStyle: DeviceIconStyle {
@@ -98,6 +111,44 @@ import VolumeCore
     var volumeQuietInterval: TimeInterval {
         get { defaults.double(forKey: "VolumeQuietInterval") }
         set { defaults.set(newValue, forKey: "VolumeQuietInterval") }
+    }
+    var sourceCustomNames: [String: String] {
+        get { defaults.dictionary(forKey: "SourceCustomNames") as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: "SourceCustomNames") }
+    }
+    var sourceCustomIcons: [String: String] {
+        get { defaults.dictionary(forKey: "SourceCustomIcons") as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: "SourceCustomIcons") }
+    }
+    func customName(forSource id: String) -> String? {
+        let value = sourceCustomNames[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+    func setCustomName(_ name: String?, forSource id: String) {
+        var map = sourceCustomNames
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            map.removeValue(forKey: id)
+        } else {
+            map[id] = String(trimmed.prefix(40))
+        }
+        sourceCustomNames = map
+    }
+    func customIcon(forSource id: String) -> String? {
+        let value = sourceCustomIcons[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
+    func setCustomIcon(_ symbol: String?, forSource id: String) {
+        var map = sourceCustomIcons
+        let trimmed = symbol?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            map.removeValue(forKey: id)
+        } else {
+            map[id] = trimmed
+        }
+        sourceCustomIcons = map
     }
     var loginStatus: SMAppService.Status { SMAppService.mainApp.status }
     func setLoginEnabled(_ enabled: Bool) throws {

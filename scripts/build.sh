@@ -12,9 +12,15 @@ xcodebuild -project "$root/Driver/proxyAudioDevice.xcodeproj" -target ProxyAudio
   CODE_SIGNING_ALLOWED=NO PRODUCT_BUNDLE_IDENTIFIER=local.xh.MiTVVolumeDriver \
   PRODUCT_NAME=MiTVVolumeDriver MARKETING_VERSION=0.3.6 CURRENT_PROJECT_VERSION=10 \
   MACOSX_DEPLOYMENT_TARGET=13.0 ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
+# Build against the active macOS SDK (currently 27.x) so Liquid Glass symbols
+# resolve correctly; Package.swift platforms still set the deployment floor.
+sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+swift_sdk_flags=(-Xswiftc -sdk -Xswiftc "$sdk_path" -Xcc -isysroot -Xcc "$sdk_path")
+printf 'Swift SDK: %s (%s)\n' "$sdk_version" "$sdk_path"
 swift build --disable-sandbox --package-path "$root" --scratch-path "$build/swift" \
-  -c release --arch arm64 --arch x86_64
-bin="$(swift build --disable-sandbox --package-path "$root" --scratch-path "$build/swift" -c release --arch arm64 --arch x86_64 --show-bin-path)"
+  -c release --arch arm64 --arch x86_64 "${swift_sdk_flags[@]}"
+bin="$(swift build --disable-sandbox --package-path "$root" --scratch-path "$build/swift" -c release --arch arm64 --arch x86_64 "${swift_sdk_flags[@]}" --show-bin-path)"
 stage="$(mktemp -d "${TMPDIR:-/tmp}/MiTVVolume-stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 chmod 755 "$stage"
@@ -30,12 +36,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>小米电视音量</string>
 <key>CFBundleDisplayName</key><string>小米电视音量</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.3</string>
-<key>CFBundleVersion</key><string>22</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>CFBundleShortVersionString</key><string>0.9.0</string>
+<key>CFBundleVersion</key><string>35</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSLocalNetworkUsageDescription</key><string>读取并同步你指定的小米电视音量，并通过电视端 XH 光流读取当前信号源。</string>
+<key>NSLocalNetworkUsageDescription</key><string>读取并同步你指定的小米电视音量，并通过电视端 XH 光流读取信号源、写入场景预设。</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
@@ -54,9 +60,19 @@ chmod 644 "$app/Contents/Resources/enable-audio.sh"
 # Remove build-machine paths from debug symbols before signing public artifacts.
 xcrun strip -S "$app/Contents/MacOS/MiTVVolume"
 xcrun strip -S "$app/Contents/Resources/MiTVVolumeDriver.driver/Contents/MacOS/MiTVVolumeDriver"
+# SwiftPM links with -target macos14.0 and stamps LC_BUILD_VERSION sdk=14.0 even
+# when compiling against the 27.x SDK. AppKit gates Liquid Glass on the stamped
+# SDK, so rewrite it before signing.
+rewritten="$stage/MiTVVolume.sdkstamped"
+vtool -set-build-version macos 14.0 "$sdk_version" -replace \
+  -output "$rewritten" "$app/Contents/MacOS/MiTVVolume"
+mv "$rewritten" "$app/Contents/MacOS/MiTVVolume"
+chmod 755 "$app/Contents/MacOS/MiTVVolume"
 codesign --force --sign - "$app/Contents/Resources/MiTVVolumeDriver.driver"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+printf 'Binary SDK stamp: '
+vtool -show-build "$app/Contents/MacOS/MiTVVolume" | awk '/sdk /{print $2; exit}'
 if [ -n "${QA_APP_DIR:-}" ]; then
   if [ -e "$QA_APP_DIR/MiTV Volume.app" ]; then
     bak="$QA_APP_DIR/MiTV Volume.app.replaced-$$"
@@ -66,5 +82,5 @@ if [ -n "${QA_APP_DIR:-}" ]; then
   ditto --norsrc --noextattr "$app" "$QA_APP_DIR/MiTV Volume.app"
 fi
 # The only downloadable item is one self-contained application. No separate installer.
-ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.8.3.zip"
-printf 'Built: %s\n' "$dist/MiTV-Volume-0.8.3.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.9.0.zip"
+printf 'Built: %s\n' "$dist/MiTV-Volume-0.9.0.zip"

@@ -1,0 +1,925 @@
+import SwiftUI
+import VolumeCore
+
+/// Menu-bar drawer content.
+/// Shell blur comes from AppKit `NSGlassEffectView`; scene chips / volume use
+/// SwiftUI Liquid Glass so neighboring tints can refract into each other.
+struct ControlPanelView: View {
+    @ObservedObject var model: ControlPanelModel
+    let actions: ControlPanelActions
+    let dismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var expandDevices = false
+    @State private var expandSource = false
+    @State private var expandWindow = false
+    @State private var expandAppearance = false
+    @State private var expandSystem = false
+    @State private var draftVolume: Float = 0
+    @State private var isDraggingVolume = false
+    @State private var editingSourceID: String?
+    @State private var editingSourceName = ""
+    @FocusState private var sourceNameFocused: Bool
+    @Namespace private var sceneGlassNamespace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            statusHeader
+            hairline
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    if !model.banner.isEmpty {
+                        noteRow(model.banner, symbol: "info.circle")
+                        hairline
+                    }
+
+                    devicesSection
+                    hairline
+
+                    if !model.isSessionReady {
+                        enableRow
+                        hairline
+                    }
+
+                    sceneSection
+                    hairline
+
+                    disclosure(
+                        "电视信号源",
+                        symbol: PanelSymbols.signalSourcesMenu,
+                        isOpen: $expandSource,
+                        tip: sourceSectionTip
+                    ) {
+                        sourceBody
+                    }
+                    hairline
+
+                    disclosure(
+                        "窗口归位",
+                        symbol: "macwindow.on.rectangle",
+                        isOpen: $expandWindow,
+                        tip: windowSectionTip
+                    ) {
+                        windowBody
+                    }
+                    hairline
+
+                    disclosure("音频外观", symbol: "paintpalette", isOpen: $expandAppearance) {
+                        appearanceBody
+                    }
+                    hairline
+
+                    disclosure("更多", symbol: "ellipsis.circle", isOpen: $expandSystem) {
+                        systemBody
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+        }
+        .frame(width: 328)
+        .padding(.vertical, 4)
+        .background(Color.clear)
+        .onAppear {
+            expandDevices = !model.isSessionReady
+            expandSource = !model.xhflowPaired
+            draftVolume = model.volumeScalar
+        }
+        .onChange(of: model.isSessionReady) { ready in
+            if ready { expandDevices = false }
+        }
+        .onChange(of: model.volumeValue) { _ in
+            guard !isDraggingVolume else { return }
+            draftVolume = model.volumeScalar
+        }
+    }
+
+    private var statusHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: volumeSymbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.primary)
+                    .frame(width: Metrics.icon)
+                Text(model.statusTitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                if model.volumeConnected, let value = model.volumeValue {
+                    Text("\(value)")
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if model.volumeConnected {
+                volumeSlider
+            }
+        }
+        .padding(.horizontal, Metrics.hPad)
+        .padding(.vertical, 12)
+    }
+
+    private var volumeSymbol: String {
+        guard model.volumeConnected else { return "speaker.wave.2.fill" }
+        let level = isDraggingVolume ? draftVolume : model.volumeScalar
+        if level <= 0.001 { return "speaker.slash.fill" }
+        if level < 0.34 { return "speaker.wave.1.fill" }
+        if level < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
+    }
+
+    @ViewBuilder
+    private var volumeSlider: some View {
+        let slider = Slider(
+            value: Binding(
+                get: { isDraggingVolume ? draftVolume : model.volumeScalar },
+                set: { newValue in
+                    draftVolume = newValue
+                    if isDraggingVolume {
+                        actions.setVolume(newValue)
+                    }
+                }
+            ),
+            in: 0...1
+        ) { editing in
+            isDraggingVolume = editing
+            if editing {
+                draftVolume = model.volumeScalar
+            } else {
+                actions.setVolume(draftVolume)
+            }
+        }
+        .controlSize(.small)
+        .disabled(model.activating || !model.isSessionReady)
+
+        if #available(macOS 26.0, *) {
+            slider
+                .tint(.primary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            slider
+        }
+    }
+
+    private var devicesSection: some View {
+        let canCollapse = model.isSessionReady
+        let isOpen = !canCollapse || expandDevices
+        return VStack(spacing: 0) {
+            Button {
+                guard canCollapse else { return }
+                expandDevices.toggle()
+                scheduleRelayout()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: canCollapse && !isOpen ? "checkmark.circle.fill" : "cable.connector")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: Metrics.icon)
+                    if canCollapse && !isOpen {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.selectedTVSummary)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(model.selectedOutputSummary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text("电视与输出")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                    }
+                    Spacer(minLength: 0)
+                    if canCollapse {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    }
+                }
+                .padding(.horizontal, Metrics.hPad)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canCollapse)
+
+            if isOpen {
+                sectionLabel("电视", symbol: "tv")
+                if model.televisions.isEmpty {
+                    noteRow(model.searching ? "正在搜索局域网…" : "未发现电视", symbol: "antenna.radiowaves.left.and.right")
+                } else {
+                    ForEach(model.televisions, id: \.host) { tv in
+                        menuRow(
+                            title: tv.name,
+                            subtitle: tv.host,
+                            symbol: "tv.fill",
+                            selected: tv == model.selectedTV,
+                            muted: model.isSessionReady && tv == model.selectedTV
+                        ) { actions.selectTV(tv) }
+                    }
+                }
+                if let selected = model.selectedTV, !model.televisions.contains(selected) {
+                    menuRow(title: selected.name, subtitle: selected.host, symbol: "tv.fill", selected: true, muted: true) {}
+                }
+                menuAction("重新搜索电视", symbol: "arrow.clockwise", enabled: !model.searching && !model.activating) {
+                    actions.searchTVs()
+                }
+
+                sectionLabel("输出设备", symbol: "hifispeaker")
+                if model.outputs.isEmpty {
+                    noteRow("没有可用的输出设备", symbol: "hifispeaker")
+                } else {
+                    ForEach(model.outputs, id: \.uid) { output in
+                        menuRow(
+                            title: output.name,
+                            symbol: "hifispeaker.fill",
+                            selected: output.uid == model.selectedOutputUID,
+                            muted: model.isSessionReady && output.uid == model.selectedOutputUID
+                        ) { actions.selectOutput(output.uid) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var enableRow: some View {
+        Button(action: actions.enableSelection) {
+            HStack(spacing: 10) {
+                Image(systemName: model.activating ? "hourglass" : "bolt.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: Metrics.icon)
+                Text(model.activating ? "正在启用…" : "启用所选电视和设备")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.vertical, 12)
+            .foregroundStyle(model.canEnable && !model.activating ? Color.accentColor : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canEnable || model.activating)
+    }
+
+    private var sceneSection: some View {
+        VStack(spacing: 0) {
+            sectionLabel(
+                "场景预设",
+                symbol: "sparkles",
+                tip: model.xhflowPaired
+                    ? "需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。"
+                    : "选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。"
+            )
+            if let scene = model.activeScene {
+                HStack(spacing: 6) {
+                    Image(systemName: scene.symbolName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(sceneTint(scene))
+                    Text("当前 · \(scene.label)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                    if model.syncEnabledOnTV {
+                        Text("同步中")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    if !model.sceneMessage.isEmpty {
+                        HintMark(text: model.sceneMessage)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Metrics.hPad)
+                .padding(.bottom, 4)
+            } else if !model.sceneMessage.isEmpty {
+                HStack(spacing: 6) {
+                    HintMark(text: model.sceneMessage)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Metrics.hPad)
+                .padding(.bottom, 4)
+            }
+
+            if !model.xhflowPaired {
+                noteRow(
+                    model.xhflowHost.map { "正在连接 \($0)…" } ?? "请先选择电视",
+                    symbol: "cable.connector"
+                )
+                menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
+                if model.xhflowHost != nil {
+                    menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
+                }
+            } else if model.sourceInputs.isEmpty {
+                noteRow("等待信号源列表…", symbol: "cable.connector")
+            } else {
+                ForEach(model.sourceInputs, id: \.identifier) { input in
+                    sceneRow(input)
+                }
+            }
+        }
+    }
+
+    private func sceneRow(_ input: TVInputState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sourceIdentityRow(input)
+                .padding(.horizontal, Metrics.hPad)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                sceneChipRow(for: input)
+                    .padding(.horizontal, Metrics.hPad)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func sourceIdentityRow(_ input: TVInputState) -> some View {
+        HStack(spacing: 10) {
+            sourceIconMenu(input)
+
+            if editingSourceID == input.identifier {
+                TextField("信号源名称", text: $editingSourceName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .semibold))
+                    .focused($sourceNameFocused)
+                    .onSubmit { commitSourceRename(input) }
+                    .onExitCommand { cancelSourceRename() }
+                    .onChange(of: sourceNameFocused) { focused in
+                        if !focused, editingSourceID == input.identifier {
+                            commitSourceRename(input)
+                        }
+                    }
+            } else {
+                Button {
+                    beginSourceRename(input)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(model.displayName(for: input))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("点击编辑信号源名称")
+            }
+
+            if input.identifier == model.computerInputID {
+                Text("电脑")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func sourceIconMenu(_ input: TVInputState) -> some View {
+        Menu {
+            ForEach(SourceIconChoice.allCases) { choice in
+                Button {
+                    actions.setSourceIcon(input.identifier, choice.symbol)
+                } label: {
+                    Label(choice.title, systemImage: choice.symbol)
+                }
+            }
+            Divider()
+            Button("恢复默认图标") {
+                actions.setSourceIcon(input.identifier, nil)
+            }
+        } label: {
+            Image(systemName: model.displaySymbol(for: input))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(sourceTint(input.identifier))
+                .frame(width: Metrics.icon, height: Metrics.icon)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("更换信号源图标")
+    }
+
+    private func beginSourceRename(_ input: TVInputState) {
+        editingSourceID = input.identifier
+        editingSourceName = model.displayName(for: input)
+        DispatchQueue.main.async {
+            sourceNameFocused = true
+        }
+    }
+
+    private func commitSourceRename(_ input: TVInputState) {
+        let trimmed = editingSourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = input.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty || trimmed == fallback ? nil : trimmed
+        actions.renameSource(input.identifier, value)
+        editingSourceID = nil
+        sourceNameFocused = false
+    }
+
+    private func cancelSourceRename() {
+        editingSourceID = nil
+        sourceNameFocused = false
+        editingSourceName = ""
+    }
+
+    @ViewBuilder
+    private func sceneChipRow(for input: TVInputState) -> some View {
+        let chips = HStack(spacing: 8) {
+            ForEach(ScenePreset.menuOrder, id: \.rawValue) { preset in
+                sceneChip(input: input, preset: preset)
+            }
+        }
+
+        if #available(macOS 26.0, *) {
+            // Shared sampling region so neighboring tinted chips refract into each other.
+            GlassEffectContainer(spacing: 10) {
+                chips
+            }
+        } else {
+            chips
+        }
+    }
+
+    @ViewBuilder
+    private func sceneChip(input: TVInputState, preset: ScenePreset) -> some View {
+        let selected = model.preset(for: input.identifier) == preset
+        let tint = sceneTint(preset)
+        let label = HStack(spacing: 4) {
+            Image(systemName: preset.symbolName)
+                .font(.system(size: 11, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+            Text(preset.label)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+
+        if #available(macOS 26.0, *) {
+            // Selected: light stained glass + vivid label. Idle: neutral clear glass.
+            Button {
+                actions.bindScene(input.identifier, preset)
+            } label: {
+                label
+                    .foregroundStyle(selected ? tint : Color.primary.opacity(0.92))
+            }
+            .buttonStyle(.plain)
+            .glassEffect(
+                selected
+                    ? .clear.tint(tint.opacity(colorScheme == .dark ? 0.34 : 0.28)).interactive()
+                    : .clear.interactive(),
+                in: .capsule
+            )
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        selected
+                            ? Color.white.opacity(colorScheme == .dark ? 0.38 : 0.55)
+                            : Color.primary.opacity(0.10),
+                        lineWidth: 0.8
+                    )
+            }
+            .glassEffectID("\(input.identifier)-\(preset.rawValue)", in: sceneGlassNamespace)
+            .disabled(model.sceneBusy || model.activating)
+        } else {
+            Button {
+                actions.bindScene(input.identifier, preset)
+            } label: {
+                label
+                    .foregroundStyle(selected ? tint : Color.primary)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(selected ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+                    )
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                selected ? tint.opacity(0.45) : Color.primary.opacity(0.10),
+                                lineWidth: 1
+                            )
+                    }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.sceneBusy || model.activating)
+        }
+    }
+
+    private var sourceSectionTip: String {
+        var lines = [
+            "读取与切换依赖电视端 XH 光流；默认自动使用所选电视的局域网 IP，无需配对码。"
+        ]
+        if let host = model.xhflowHost {
+            let mode = model.xhflowManualHost == nil ? "自动" : "手动"
+            lines.append("当前地址（\(mode)）：\(host)")
+        }
+        let message = model.sourceMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isEmpty {
+            lines.append(message)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var windowSectionTip: String {
+        var lines = ["电视切离电脑输入时，可将窗口归位到指定显示器；需要系统辅助功能权限。"]
+        if model.stageManagerEnabled {
+            lines.append("台前调度开启时仅在切源瞬间搬窗。")
+        }
+        let message = model.windowMoveMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isEmpty {
+            lines.append(message)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    @ViewBuilder
+    private var sourceBody: some View {
+        if let host = model.xhflowHost {
+            noteRow(
+                model.xhflowPaired
+                    ? "已连接 \(host)" + (model.xhflowManualHost == nil ? "（自动）" : "（手动）")
+                    : "尝试 \(host)" + (model.xhflowManualHost == nil ? "（自动）" : "（手动）"),
+                symbol: model.xhflowPaired ? "checkmark.circle" : "antenna.radiowaves.left.and.right"
+            )
+        } else {
+            noteRow("选择电视后自动发现 XH 光流", symbol: "antenna.radiowaves.left.and.right")
+        }
+        menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
+        if model.xhflowManualHost != nil {
+            menuAction("恢复自动发现", symbol: "arrow.uturn.backward") { actions.clearXHFlow() }
+        }
+        if model.xhflowHost != nil {
+            menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
+        }
+        toggleRow("切走时自动切换音频", "speaker.badge.ellipsis",
+                  model.sourceSwitchEnabled,
+                  enabled: model.xhflowPaired && model.computerInputID != nil) {
+            actions.toggleSourceSwitch()
+        }
+
+        sectionLabel("电脑输入", symbol: "desktopcomputer")
+        if model.sourceInputs.isEmpty {
+            noteRow(model.xhflowPaired ? "等待输入列表…" : "等待 XH 光流连接…", symbol: "cable.connector")
+        } else {
+            ForEach(model.sourceInputs, id: \.identifier) { input in
+                menuRow(
+                    title: model.displayName(for: input),
+                    symbol: model.displaySymbol(for: input),
+                    symbolColor: sourceTint(input.identifier),
+                    selected: input.identifier == model.computerInputID,
+                    muted: input.identifier == model.computerInputID,
+                    enabled: model.xhflowPaired
+                ) { actions.selectComputerInput(input.identifier) }
+            }
+        }
+
+        sectionLabel("备用音频", symbol: "speaker.wave.1")
+        menuRow(title: "Mac 内置扬声器", symbol: "laptopcomputer", selected: model.fallbackOutputUID == nil, muted: model.fallbackOutputUID == nil) {
+            actions.selectFallback(nil)
+        }
+        ForEach(model.outputs.filter { $0.uid != model.selectedOutputUID }, id: \.uid) { output in
+            menuRow(title: output.name, symbol: "hifispeaker.fill", selected: output.uid == model.fallbackOutputUID) {
+                actions.selectFallback(output.uid)
+            }
+        }
+
+        quietIntervalRow
+    }
+
+    private var quietIntervalRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "timer")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: Metrics.icon)
+                .foregroundStyle(.primary)
+            Text("同步等待")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Picker(selection: Binding(
+                get: { model.quietInterval },
+                set: { actions.selectDelay($0) }
+            )) {
+                ForEach(model.quietIntervals, id: \.self) { value in
+                    Text(quietIntervalTitle(value)).tag(value)
+                }
+            } label: {
+                EmptyView()
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+        .padding(.horizontal, Metrics.hPad)
+        .padding(.vertical, 10)
+    }
+
+    private func quietIntervalTitle(_ value: TimeInterval) -> String {
+        value == 0 ? "立即" : "\(String(format: "%g", value)) 秒"
+    }
+
+    @ViewBuilder
+    private var windowBody: some View {
+        toggleRow(
+            model.windowMoveTrusted ? "切离电脑输入时移动窗口" : "切离时移动窗口（需辅助功能）",
+            "arrow.up.left.and.arrow.down.right",
+            model.windowMoveOnAway,
+            enabled: model.xhflowPaired && model.computerInputID != nil
+        ) { actions.toggleWindowMove() }
+
+        sectionLabel("目标显示器", symbol: "display")
+        if model.windowDisplays.isEmpty {
+            noteRow("未检测到显示器", symbol: "display")
+        } else {
+            ForEach(model.windowDisplays) { display in
+                menuRow(
+                    title: display.label,
+                    symbol: display.isBuiltin ? "laptopcomputer" : "display",
+                    selected: display.id == effectiveWindowDisplayID,
+                    muted: display.id == effectiveWindowDisplayID,
+                    enabled: model.windowMoveOnAway && model.xhflowPaired && model.computerInputID != nil
+                ) { actions.selectWindowDisplay(display.id) }
+            }
+        }
+
+        toggleRow("切回后恢复窗口位置", "arrow.uturn.backward", model.windowRestoreOnReturn,
+                  enabled: model.windowMoveOnAway && model.xhflowPaired && model.computerInputID != nil) {
+            actions.toggleWindowRestore()
+        }
+        if model.windowMoveOnAway && !model.windowMoveTrusted {
+            menuAction("打开辅助功能设置…", symbol: "hand.raised") { actions.openAccessibility() }
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceBody: some View {
+        menuAction(
+            model.customDeviceName.isEmpty ? "自定义设备名称…" : "名称：\(model.customDeviceName)",
+            symbol: "character.textbox"
+        ) { actions.renameDevice() }
+        menuAction("恢复默认名称", symbol: "arrow.counterclockwise") { actions.resetDeviceName() }
+        sectionLabel("设备图标", symbol: "square.grid.2x2")
+        ForEach(DeviceIconStyle.menuChoices(retaining: model.deviceIconStyle), id: \.rawValue) { style in
+            menuRow(
+                title: style.menuTitle,
+                symbol: style.symbol,
+                selected: style == model.deviceIconStyle,
+                muted: style == model.deviceIconStyle
+            ) { actions.selectIcon(style) }
+        }
+        if !model.supportsDeviceIcons {
+            menuAction("更新音频图标支持…", symbol: "arrow.down.app") { actions.updateAudioComponent() }
+        }
+    }
+
+    @ViewBuilder
+    private var systemBody: some View {
+        toggleRow("登录后自动启动", "power.circle", model.loginStatus != .off, mixed: model.loginStatus == .needsApproval) {
+            actions.toggleLogin()
+        }
+        if model.loginStatus == .needsApproval {
+            menuAction("打开登录项设置…", symbol: "gear") { actions.openLoginSettings() }
+        }
+        menuAction("隐藏菜单栏图标", symbol: "eye.slash") { actions.hideTray() }
+        Button(action: actions.quit) {
+            HStack(spacing: 8) {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 20)
+                Text("退出小米电视音量")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .foregroundStyle(.red)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("q", modifiers: .command)
+    }
+
+    private enum Metrics {
+        static let hPad: CGFloat = 18
+        static let icon: CGFloat = 22
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(height: 1)
+            .padding(.horizontal, 12)
+    }
+
+    private func sectionLabel(_ title: String, symbol: String, tip: String? = nil) -> some View {
+        HStack(spacing: 4) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .labelStyle(.titleAndIcon)
+            if let tip {
+                HintMark(text: tip)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Metrics.hPad)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
+    private func scheduleRelayout() {
+        // Immediate + next turn: glass / ScrollView often need a second pass.
+        actions.relayoutPanel()
+        DispatchQueue.main.async {
+            actions.relayoutPanel()
+        }
+    }
+
+    private func noteRow(_ text: String, symbol: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: Metrics.icon)
+            Text(text)
+                .font(.system(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Metrics.hPad)
+        .padding(.vertical, 8)
+    }
+
+    private func disclosure<Content: View>(
+        _ title: String,
+        symbol: String,
+        isOpen: Binding<Bool>,
+        tip: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                // Avoid height animation with glass — it leaves a blank frame until mouse move.
+                isOpen.wrappedValue.toggle()
+                scheduleRelayout()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: Metrics.icon)
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                    // Tip sits at the end of the title text — not after the chevron.
+                    if let tip {
+                        HintMark(text: tip)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
+                }
+                .padding(.horizontal, Metrics.hPad)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isOpen.wrappedValue {
+                content()
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func menuRow(
+        title: String,
+        subtitle: String? = nil,
+        symbol: String,
+        symbolColor: Color? = nil,
+        selected: Bool,
+        muted: Bool = false,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: Metrics.icon)
+                    .foregroundStyle(symbolColor ?? (selected && !muted ? Color.accentColor : Color.primary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: selected && !muted ? .semibold : .regular))
+                        .foregroundStyle(muted ? Color.secondary : (enabled ? Color.primary : Color.secondary))
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(muted ? Color.secondary : Color.accentColor)
+                }
+            }
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || model.activating)
+    }
+
+    private func menuAction(_ title: String, symbol: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: Metrics.icon)
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || model.activating)
+    }
+
+    private func toggleRow(
+        _ title: String,
+        _ symbol: String,
+        _ isOn: Bool,
+        enabled: Bool = true,
+        mixed: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: Metrics.icon)
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(enabled ? .primary : .secondary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: mixed ? "minus.circle.fill" : (isOn ? "checkmark.circle.fill" : "circle"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(mixed ? Color.orange : (isOn ? Color.accentColor : Color.secondary))
+            }
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || model.activating)
+    }
+
+    private var effectiveWindowDisplayID: UInt32? {
+        model.windowTargetDisplayID
+            ?? model.windowDisplays.first(where: \.isBuiltin)?.id
+            ?? model.windowDisplays.first?.id
+    }
+
+    /// Prefer system palette — cleaner across light/dark than hand-tuned muddy HSB.
+    private func sceneTint(_ preset: ScenePreset) -> Color {
+        switch preset.tint {
+        case .purple: return Color.purple
+        case .green: return Color.green
+        case .blue: return Color.blue
+        case .orange: return Color.orange
+        case .gray: return Color.secondary
+        }
+    }
+
+    private func sourceTint(_ id: String) -> Color {
+        switch id {
+        case "23": return Color.blue
+        case "24": return Color.indigo
+        case "29": return Color.teal
+        case "30": return Color.orange
+        case "34", "__builtin__": return Color.secondary
+        default: return Color.primary
+        }
+    }
+}

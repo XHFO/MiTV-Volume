@@ -65,7 +65,19 @@ final class TVInputStateTests: XCTestCase {
             try XHFlowClient.validatedToken("http://192.0.2.10:8768/?token=\(token)"),
             token
         )
+        XCTAssertEqual(try XHFlowClient.validatedToken(""), "")
+        XCTAssertEqual(try XHFlowClient.validatedToken("   "), "")
         XCTAssertThrowsError(try XHFlowClient.validatedToken("short"))
+    }
+
+    func testHostValidationAcceptsIPv4OrURL() throws {
+        XCTAssertEqual(try XHFlowClient.validatedHost("192.168.1.80"), "192.168.1.80")
+        XCTAssertEqual(
+            try XHFlowClient.validatedHost("http://192.168.1.80:8768/?token=abc"),
+            "192.168.1.80"
+        )
+        XCTAssertThrowsError(try XHFlowClient.validatedHost("tv.local"))
+        XCTAssertThrowsError(try XHFlowClient.validatedHost("1.2.3"))
     }
 
     func testTransitionMustStabilizeAndFailureDropsOldEvidence() {

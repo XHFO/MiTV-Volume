@@ -4,7 +4,9 @@
 
 [下载安装包](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-**当前版本：0.8.3 build 22（预发布）。** 支持 macOS 13 及以上，提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
+**当前版本：0.9.0（预发布）。** 支持 macOS 14 及以上（Liquid Glass 面板需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
+
+可与电视端 [XH 光流 · XHFlow](https://github.com/XHFO/XHFlow) 配合：在 Mac 上同步电视音量，并读取电视信号源、按输入绑定灯光场景预设；电视需安装并运行 XH 光流且配置后台可用。
 
 ## 界面预览（旧版）
 
@@ -20,7 +22,8 @@
 - 停止调整后再发送音量控制：可选立即、0.3、0.5（默认）、1、1.5、2 秒。连续操作重新计时，电视逐档追赶时不把电脑滑块拉回中间值。
 - 电视切走电脑所在输入时，Mac 切到指定备用音频设备；切回后恢复。电脑输入和备用设备均可选择。
 - 输出设备断开时隐藏代理，恢复连接后按此前状态恢复输出。
-- 仅菜单栏应用，无主窗口和 Dock 图标；电视、输出设备、等待时间、信号源及登录自启均在菜单中设置。
+- 仅菜单栏应用，无主窗口和 Dock 图标；点击常驻图标打开玻璃质感控制面板，电视、输出设备、等待时间、信号源、场景预设及登录自启均在面板中设置，各分区带 SF Symbol 图标。
+- 可与电视端 [XH 光流](https://github.com/XHFO/XHFlow) 配合：选定电视后按同一局域网 IP 自动连接，读取信号源并为每个输入绑定场景预设（观影 / 游戏 / 办公 / 夜间 / 全关）。**场景预设依赖电视已安装并运行 XH 光流**；连不上时可手动指定 IP，无需配对码。
 - 可隐藏菜单栏图标；再次打开应用恢复菜单入口。
 
 ## 安装与设置
@@ -36,9 +39,13 @@
 
 ### 电视信号源自动切换
 
-在菜单「电视信号源切换」中先**配对电视端 [XH 光流](https://github.com/XHFO/XHFlow)**：打开电视上的 XH 光流、开启配置后台，将二维码链接或 32 位配对码粘贴到 Mac 应用。然后选择「电脑使用的电视输入」，再开启「切走时自动切换音频」，并选择备用音频设备。
+在控制面板选择电视后，应用会用**同一局域网 IP**自动连接电视端 [XH 光流](https://github.com/XHFO/XHFlow)（端口 8768），**无需配对码**。请保证电视上 XH 光流在运行且配置后台可用。若音量发现的 IP 与 XH 光流不一致，可在「电视信号源」里**手动指定 IP**，也可随时恢复自动发现。
 
-这项功能读取 XH 光流 `GET /api/status` 中的 `inputSource` / `inputsSupported`，不依赖拔线，**不再使用 ADB 或电视网络调试**。电视上需要安装并运行 XH 光流，且配置后台保持可用；配对失败、服务未开或固件未提供接口列表时，应用显示失败状态，不会猜测信号源。
+然后选择「电脑使用的电视输入」，再开启「切走时自动切换音频」，并选择备用音频设备。
+
+这项功能读取 XH 光流 `GET /api/status` 中的 `inputSource` / `inputsSupported`，不依赖拔线，**不再使用 ADB 或电视网络调试**。服务未开或固件未提供接口列表时，应用显示失败状态，不会猜测信号源。
+
+连接成功后可在「场景预设」为每个信号源选择场景：观影、游戏、办公、夜间、全关。信号源名称与图标可在面板内点击修改（仅本机显示）。写入走电视端配置接口（editor → config → apply）；若电视端同步关闭，仅保存绑定，开启同步后生效。未安装 / 未连接 XH 光流时无法使用场景预设与信号源自动切换。
 
 约每秒读取一次，连续两次一致后进行切换。读取失败、切换过渡或状态过期时暂停电视音量控制并保留当前音频输出。返回电脑输入时先读取电视音量，再恢复代理；用户在离开期间手动选择其他 Mac 音频设备会取消此次自动恢复。
 
@@ -70,12 +77,12 @@ swift test --disable-sandbox
 ./scripts/build.sh
 ```
 
-默认生成 `dist/MiTV-Volume-0.8.3.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
+默认生成 `dist/MiTV-Volume-0.9.0.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
 
 目录：
 
-- `Sources/VolumeCore`：协议、音量同步、XH 光流信号源解析与输出恢复逻辑。
-- `Sources/MiTVVolume`：macOS 菜单栏设置、音频桥接、内置启用流程与 XH 光流配对。
+- `Sources/VolumeCore`：协议、音量同步、XH 光流信号源 / 场景预设与输出恢复逻辑。
+- `Sources/MiTVVolume`：macOS 菜单栏玻璃控制面板、音频桥接、内置启用流程与 XH 光流自动连接。
 - `Driver`：修改后的 Proxy Audio Device；原设置应用仅保留为上游源码，不参与交付。
 - `Tests`：Swift 自动测试与实际 C++ 驱动入口测试。
 
@@ -83,7 +90,7 @@ swift test --disable-sandbox
 
 - 音频组件基于 [briankendall/proxy-audio-device](https://github.com/briankendall/proxy-audio-device)，基线 `d3d8c8c`，保留 [Unlicense](Driver/LICENSE) 及文件原有声明。
 - 电视音量协议参考 [pengchujin/MiTV-Remote](https://github.com/pengchujin/MiTV-Remote)，参照 `bacb9f0`；本项目独立实现客户端，未打包该项目的遥控应用。
-- 电视信号源状态来自 [XHFO/XHFlow](https://github.com/XHFO/XHFlow)（电视端），通过其局域网配置接口只读查询；本应用不打包 XH 光流。
+- 电视信号源与场景预设来自 [XHFO/XHFlow](https://github.com/XHFO/XHFlow)（电视端），通过其局域网配置接口读写；本应用不打包 XH 光流。
 
 ### 图标与外观（0.6.0 起）
 
