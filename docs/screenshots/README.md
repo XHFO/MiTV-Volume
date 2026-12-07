@@ -8,3 +8,9 @@
 - 展示：仓库 README 与 XHFO.NET 首页使用同一 PNG；官网副本路径为 `/projects/mitv-volume/assets/settings-v0.5.0.png`。
 
 截图记录当时的设置状态，不代表所有硬件、信号源往返及长期稳定性已通过验证。当前验证范围以 [`../VALIDATION.md`](../VALIDATION.md) 为准。
+
+## 0.9.0 控制面板（官网拼图）
+
+- 文件：`panel-v0.9.0-light.png`、`panel-v0.9.0-dark.png`、`panel-duo-v0.9.0.png`
+- 采集：本机运行 `MITV_SCREENSHOT_DEMO=1` 启动的构建，模拟音量同步与 XH 光流已连接；浅色 / 深色各截一张后拼合。
+- 官网副本：`/projects/mitv-volume/assets/panel-duo-v0.9.0.png`

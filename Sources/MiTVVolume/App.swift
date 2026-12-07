@@ -66,6 +66,21 @@ import VolumeCore
             start(activate: ProxyDevice.currentOutputUID == selectedOutputUID)
         }
         search()
+        if isScreenshotDemo {
+            // Auto-open so capture scripts don't need a menu-bar click.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.refreshPanel()
+                self.panel.present(relativeTo: self.item.button, model: self.panelModel, actions: self.panelActions())
+            }
+        }
+    }
+
+    private var isScreenshotDemo: Bool {
+        let flag = ProcessInfo.processInfo.environment["MITV_SCREENSHOT_DEMO"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return flag == "1" || flag == "true" || flag == "yes"
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -234,9 +249,59 @@ import VolumeCore
         panelModel.sceneBusy = sceneBusy
         panelModel.sceneMessage = sceneMessage
         panelModel.syncEnabledOnTV = syncEnabledOnTV
+        applyScreenshotDemoIfNeeded()
         if panel.isVisible {
             panel.refresh(model: panelModel, actions: panelActions())
         }
+    }
+
+    /// Marketing / site screenshots: `MITV_SCREENSHOT_DEMO=1` paints a connected session
+    /// (volume sync + XH 光流) without requiring live TV hardware.
+    private func applyScreenshotDemoIfNeeded() {
+        guard isScreenshotDemo else { return }
+
+        let tv = DiscoveredTV(
+            host: "192.168.100.145",
+            name: "XH 的 REDMI 显示器 G Pro 32U 2026",
+            identity: "demo-redmi-gpro-32u"
+        )
+        let output = ProxyDevice.Output(id: 0, uid: "demo-hdmi-output", name: "Mi Monitor")
+        let typeC = TVInputState.external("30", label: "Type-C / DP 2")
+        let hdmi1 = TVInputState.external("23", label: "HDMI 1")
+        let hdmi2 = TVInputState.external("24", label: "HDMI 2")
+
+        panelModel.banner = ""
+        panelModel.searching = false
+        panelModel.activating = false
+        panelModel.statusTitle = "正在同步 · 24/100"
+        panelModel.volumeValue = 24
+        panelModel.volumeMaximum = 100
+        panelModel.volumeConnected = true
+        panelModel.isSessionReady = true
+        panelModel.televisions = [tv]
+        panelModel.selectedTV = tv
+        panelModel.outputs = [output]
+        panelModel.selectedOutputUID = output.uid
+        panelModel.quietInterval = 0.5
+        panelModel.xhflowHost = tv.host
+        panelModel.xhflowManualHost = nil
+        panelModel.xhflowPaired = true
+        panelModel.sourceMessage = "电视当前: Type-C / DP 2"
+        panelModel.sourceInputs = [typeC, hdmi1, hdmi2]
+        panelModel.computerInputID = typeC.identifier
+        panelModel.sourceSwitchEnabled = true
+        panelModel.fallbackOutputUID = nil
+        panelModel.activeScene = .cinema
+        panelModel.sceneBindings = [
+            typeC.identifier: .office,
+            hdmi1.identifier: .cinema,
+            hdmi2.identifier: .game
+        ]
+        panelModel.sceneBusy = false
+        panelModel.sceneMessage = ""
+        panelModel.syncEnabledOnTV = true
+        panelModel.customDeviceName = "Mi Monitor（音量控制）"
+        panelModel.deviceIconStyle = .display
     }
 
     private func selectTV(_ tv: DiscoveredTV) {
