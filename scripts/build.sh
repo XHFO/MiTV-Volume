@@ -47,12 +47,18 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 # A reviewed Icon Composer document can be selected at build time.
 icon_document="${APP_ICON_DOCUMENT:-$root/Resources/AppIcon.icon}"
-if [ -d "$icon_document" ]; then
-  icon_name="$(basename "$icon_document" .icon)"
-  xcrun actool "$icon_document" --compile "$app/Contents/Resources" \
-    --platform macosx --target-device mac --minimum-deployment-target 13.0 \
-    --app-icon "$icon_name" --output-partial-info-plist "$stage/icon-info.plist"
-  /usr/libexec/PlistBuddy -c "Merge $stage/icon-info.plist" "$app/Contents/Info.plist"
+if [ ! -d "$icon_document" ]; then
+  printf 'missing app icon document: %s\n' "$icon_document" >&2
+  exit 1
+fi
+icon_name="$(basename "$icon_document" .icon)"
+xcrun actool "$icon_document" --compile "$app/Contents/Resources" \
+  --platform macosx --target-device mac --minimum-deployment-target 13.0 \
+  --app-icon "$icon_name" --output-partial-info-plist "$stage/icon-info.plist"
+/usr/libexec/PlistBuddy -c "Merge $stage/icon-info.plist" "$app/Contents/Info.plist"
+if [ ! -f "$app/Contents/Resources/AppIcon.icns" ] || [ ! -f "$app/Contents/Resources/Assets.car" ]; then
+  printf 'actool did not emit AppIcon.icns / Assets.car\n' >&2
+  exit 1
 fi
 ditto --norsrc --noextattr "$build/driver/MiTVVolumeDriver.driver" "$app/Contents/Resources/MiTVVolumeDriver.driver"
 cp "$root/Resources/enable-audio.sh" "$app/Contents/Resources/enable-audio.sh"
@@ -81,6 +87,9 @@ if [ -n "${QA_APP_DIR:-}" ]; then
   fi
   ditto --norsrc --noextattr "$app" "$QA_APP_DIR/MiTV Volume.app"
 fi
+# Keep dist/.app in sync with the zip so local install scripts never pick a stale bundle.
+rm -rf "$dist/MiTV Volume.app"
+ditto --norsrc --noextattr "$app" "$dist/MiTV Volume.app"
 # The only downloadable item is one self-contained application. No separate installer.
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.9.0.zip"
 printf 'Built: %s\n' "$dist/MiTV-Volume-0.9.0.zip"
