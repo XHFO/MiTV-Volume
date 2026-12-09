@@ -56,6 +56,10 @@ import VolumeCore
     @Published var sceneBusy = false
     @Published var sceneMessage = ""
     @Published var syncEnabledOnTV = false
+    /// TV's currently active HDMI/Type-C input (for scene-chip emphasis).
+    @Published var activeSourceID: String?
+    /// Last source the user bound a scene to — row-local ack + temporary bloom.
+    @Published var lastSceneFeedbackSourceID: String?
 
     let quietIntervals: [TimeInterval] = [0, 0.3, 0.5, 1, 1.5, 2]
 

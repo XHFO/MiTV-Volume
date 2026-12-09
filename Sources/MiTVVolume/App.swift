@@ -32,6 +32,7 @@ import VolumeCore
     private var sceneMessage = ""
     private var syncEnabledOnTV = false
     private var sceneBusy = false
+    private var lastSceneBindSourceID: String?
     private let windowRelocator = WindowRelocator()
     private var lastComputerInputActive: Bool?
     private var windowMoveMessage = ""
@@ -252,6 +253,8 @@ import VolumeCore
         panelModel.sceneBusy = sceneBusy
         panelModel.sceneMessage = sceneMessage
         panelModel.syncEnabledOnTV = syncEnabledOnTV
+        panelModel.activeSourceID = sourceState?.identifier
+        panelModel.lastSceneFeedbackSourceID = lastSceneBindSourceID
         applyScreenshotDemoIfNeeded()
         if panel.isVisible {
             panel.refresh(model: panelModel, actions: panelActions())
@@ -303,6 +306,8 @@ import VolumeCore
         panelModel.sceneBusy = false
         panelModel.sceneMessage = ""
         panelModel.syncEnabledOnTV = true
+        panelModel.activeSourceID = typeC.identifier
+        panelModel.lastSceneFeedbackSourceID = nil
         panelModel.customDeviceName = "Mi Monitor（音量控制）"
         panelModel.deviceIconStyle = .display
     }
@@ -563,13 +568,18 @@ import VolumeCore
 
     private func bindScene(source: String, preset: ScenePreset?) {
         guard !sceneBusy, let host = resolvedXHFlowHost() else {
+            lastSceneBindSourceID = source
             sceneMessage = "请先选择电视，或手动指定 XH 光流 IP"
+            menuMessage = sceneMessage
             refreshPanel()
             return
         }
         let token = xhflowTokenOrEmpty()
+        lastSceneBindSourceID = source
         sceneBusy = true
-        sceneMessage = "正在写入场景预设…"
+        sceneMessage = "正在写入…"
+        // Keep success feedback on the source row; top banner is for errors / blocking notes.
+        menuMessage = ""
         refreshPanel()
         sceneTask?.cancel()
         sceneTask = Task { [weak self] in
@@ -588,7 +598,7 @@ import VolumeCore
                 guard !Task.isCancelled else { return }
                 self.sceneBindings = SceneBindings.dictionary(from: update.bindings)
                 self.sceneMessage = update.message
-                self.menuMessage = update.message
+                self.menuMessage = ""
                 let status = try await XHFlowClient.status(host: host, token: token)
                 self.activeScene = status.scene
                 self.syncEnabledOnTV = status.enabled

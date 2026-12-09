@@ -48,7 +48,8 @@ struct ControlPanelView: View {
                         "电视信号源",
                         symbol: PanelSymbols.signalSourcesMenu,
                         isOpen: $expandSource,
-                        tip: sourceSectionTip
+                        tip: sourceSectionTip,
+                        chromeOnHover: true
                     ) {
                         sourceBody
                     }
@@ -58,18 +59,19 @@ struct ControlPanelView: View {
                         "窗口归位",
                         symbol: "macwindow.on.rectangle",
                         isOpen: $expandWindow,
-                        tip: windowSectionTip
+                        tip: windowSectionTip,
+                        chromeOnHover: true
                     ) {
                         windowBody
                     }
                     hairline
 
-                    disclosure("音频外观", symbol: "paintpalette", isOpen: $expandAppearance) {
+                    disclosure("音频外观", symbol: "paintpalette", isOpen: $expandAppearance, chromeOnHover: true) {
                         appearanceBody
                     }
                     hairline
 
-                    disclosure("更多", symbol: "ellipsis.circle", isOpen: $expandSystem) {
+                    disclosure("更多", symbol: "ellipsis.circle", isOpen: $expandSystem, chromeOnHover: true) {
                         systemBody
                     }
                 }
@@ -271,11 +273,11 @@ struct ControlPanelView: View {
     private var sceneSection: some View {
         VStack(spacing: 0) {
             sectionLabel(
-                "流光溢彩灯光场景",
+                "流光溢彩",
                 symbol: "sparkles",
                 tip: model.xhflowPaired
-                    ? "需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。"
-                    : "选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。",
+                    ? "灯光场景按信号源绑定。需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。"
+                    : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。",
                 tipOnHover: true
             )
             if let scene = model.activeScene {
@@ -286,26 +288,16 @@ struct ControlPanelView: View {
                         size: 12,
                         intensity: 1
                     )
-                    Text(verbatim: "当前场景 " + scene.label)
+                    Text("当前 · \(scene.label)")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(sceneLabelColor(scene, selected: true))
                         .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
                     if model.syncEnabledOnTV {
                         Text("同步中")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
-                    if !model.sceneMessage.isEmpty {
-                        HintMark(text: model.sceneMessage)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, Metrics.hPad)
-                .padding(.bottom, 4)
-            } else if !model.sceneMessage.isEmpty {
-                HStack(spacing: 6) {
-                    HintMark(text: model.sceneMessage)
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, Metrics.hPad)
                 .padding(.bottom, 4)
@@ -342,8 +334,20 @@ struct ControlPanelView: View {
                     .padding(.vertical, 14)
             }
             .scrollClipDisabled()
+
+            if model.lastSceneFeedbackSourceID == input.identifier,
+               !model.sceneMessage.isEmpty {
+                Text(model.sceneMessage)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(model.banner.isEmpty ? Color.secondary : Color.orange.opacity(0.95))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Metrics.hPad)
+                    .padding(.bottom, 2)
+                    .transition(.opacity)
+            }
         }
         .padding(.vertical, 6)
+        .animation(.easeOut(duration: 0.15), value: model.sceneMessage)
     }
 
     /// Source title bar: video-port icon only appears while the pointer is over this row.
@@ -416,42 +420,57 @@ struct ControlPanelView: View {
         }
     }
 
+    /// Bloom + tinted glass only on the active TV input or the row just bound.
+    private func shouldEmphasizeScene(_ input: TVInputState) -> Bool {
+        if let active = model.activeSourceID, active == input.identifier { return true }
+        if let recent = model.lastSceneFeedbackSourceID, recent == input.identifier { return true }
+        // Before we know the live input, keep quiet (no multi-row bloom).
+        return false
+    }
+
     @ViewBuilder
     private func sceneChip(input: TVInputState, preset: ScenePreset) -> some View {
         let selected = model.preset(for: input.identifier) == preset
+        let emphasize = selected && shouldEmphasizeScene(input)
         let tint = sceneTint(preset)
-        let labelColor = sceneLabelColor(preset, selected: selected)
+        let labelColor = sceneLabelColor(preset, selected: selected, emphasize: emphasize)
         let label = HStack(spacing: 4) {
             Image(systemName: preset.symbolName)
                 .font(.system(size: 11, weight: .semibold))
-                // Monochrome when selected so glass tint doesn't muddy hierarchical layers.
-                .symbolRenderingMode(selected && preset != .off ? .monochrome : .hierarchical)
+                // Monochrome when emphasized so glass tint doesn't muddy hierarchical layers.
+                .symbolRenderingMode(emphasize && preset != .off ? .monochrome : .hierarchical)
             Text(preset.label)
                 .font(.system(size: 12, weight: selected ? .semibold : .medium))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+            if preset == .off, selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+            }
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .frame(minHeight: Metrics.chipHit)
         .fixedSize(horizontal: true, vertical: false)
+        .contentShape(Capsule())
 
-        // 「全关」：纯文字按钮，无玻璃卡片 / 无强调色光晕。
+        // 「全关」：纯文字按钮，无玻璃卡片 / 无强调色光晕；选中用字重 + checkmark。
         if preset == .off {
             Button {
                 actions.bindScene(input.identifier, preset)
             } label: {
                 label
-                    .foregroundStyle(selected ? Color.secondary : Color.primary.opacity(0.55))
+                    .foregroundStyle(selected ? Color.primary.opacity(0.78) : Color.primary.opacity(0.48))
             }
             .buttonStyle(.plain)
             .disabled(model.sceneBusy || model.activating)
+            .help(selected ? "已关闭此信号源的灯光场景" : "关闭此信号源的灯光场景")
         } else {
-            // Glow sibling under glass — not in the glassEffect chain.
+            // Glow sibling under glass — only for the emphasized selected chip.
             let glowOuter = colorScheme == .dark ? 0.40 : 0.26
             let glowInner = colorScheme == .dark ? 0.58 : 0.36
 
             ZStack {
-                if selected {
+                if emphasize {
                     Capsule(style: .continuous)
                         .fill(tint.opacity(glowOuter))
                         .blur(radius: 16)
@@ -473,7 +492,7 @@ struct ControlPanelView: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(
-                        selected
+                        emphasize
                             ? .clear.tint(tint.opacity(colorScheme == .dark ? 0.34 : 0.26)).interactive()
                             : .clear.interactive(),
                         in: .capsule
@@ -481,10 +500,12 @@ struct ControlPanelView: View {
                     .overlay {
                         Capsule(style: .continuous)
                             .strokeBorder(
-                                selected
+                                emphasize
                                     ? Color.white.opacity(colorScheme == .dark ? 0.38 : 0.55)
-                                    : Color.primary.opacity(0.10),
-                                lineWidth: 0.8
+                                    : (selected
+                                        ? tint.opacity(colorScheme == .dark ? 0.55 : 0.42)
+                                        : Color.primary.opacity(0.10)),
+                                lineWidth: selected && !emphasize ? 1.1 : 0.8
                             )
                     }
                     .glassEffectID("\(input.identifier)-\(preset.rawValue)", in: sceneGlassNamespace)
@@ -497,12 +518,18 @@ struct ControlPanelView: View {
                             .foregroundStyle(labelColor)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(selected ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .fill(
+                                        emphasize
+                                            ? tint.opacity(0.16)
+                                            : (selected ? tint.opacity(0.08) : Color.primary.opacity(0.05))
+                                    )
                             )
                             .overlay {
                                 Capsule(style: .continuous)
                                     .strokeBorder(
-                                        selected ? tint.opacity(0.45) : Color.primary.opacity(0.10),
+                                        emphasize
+                                            ? tint.opacity(0.45)
+                                            : (selected ? tint.opacity(0.32) : Color.primary.opacity(0.10)),
                                         lineWidth: 1
                                     )
                             }
@@ -711,6 +738,8 @@ struct ControlPanelView: View {
     private enum Metrics {
         static let hPad: CGFloat = 18
         static let icon: CGFloat = 22
+        /// Desktop hit-target floor for scene chips (~HIG 28pt).
+        static let chipHit: CGFloat = 28
     }
 
     private var hairline: some View {
@@ -760,37 +789,20 @@ struct ControlPanelView: View {
         symbol: String,
         isOpen: Binding<Bool>,
         tip: String? = nil,
+        chromeOnHover: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(spacing: 0) {
-            Button {
-                // Avoid height animation with glass — it leaves a blank frame until mouse move.
+            DisclosureHeader(
+                title: title,
+                symbol: symbol,
+                tip: tip,
+                isOpen: isOpen.wrappedValue,
+                chromeOnHover: chromeOnHover
+            ) {
                 isOpen.wrappedValue.toggle()
                 scheduleRelayout()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: Metrics.icon)
-                    Text(title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
-                    // Tip sits at the end of the title text — not after the chevron.
-                    if let tip {
-                        HintMark(text: tip)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
-                }
-                .padding(.horizontal, Metrics.hPad)
-                .padding(.vertical, 11)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             if isOpen.wrappedValue {
                 content()
@@ -910,9 +922,19 @@ struct ControlPanelView: View {
         }
     }
 
-    /// Brighter label/icon color for selected accent chips (avoids gray glass mud).
-    private func sceneLabelColor(_ preset: ScenePreset, selected: Bool) -> Color {
+    /// Label/icon color — brightest when the chip is the emphasized selection.
+    private func sceneLabelColor(_ preset: ScenePreset, selected: Bool, emphasize: Bool = true) -> Color {
         guard selected else { return Color.primary.opacity(0.92) }
+        if !emphasize {
+            // Quiet selected: readable, not neon.
+            switch preset {
+            case .cinema: return Color(red: 0.92, green: 0.62, blue: 0.70)
+            case .game: return Color(red: 0.45, green: 0.84, blue: 0.76)
+            case .office: return Color(red: 0.62, green: 0.76, blue: 0.94)
+            case .night: return Color(red: 0.90, green: 0.78, blue: 0.48)
+            case .off: return Color.secondary
+            }
+        }
         switch preset {
         case .cinema: return Color(red: 1.00, green: 0.72, blue: 0.80)
         case .game: return Color(red: 0.55, green: 0.98, blue: 0.88)
@@ -990,6 +1012,53 @@ private struct SectionTitleBar: View {
     }
 }
 
+/// Disclosure row: tip + chevron can stay hidden until hover so the list reads quieter.
+private struct DisclosureHeader: View {
+    let title: String
+    let symbol: String
+    let tip: String?
+    let isOpen: Bool
+    var chromeOnHover: Bool = false
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    private var showChrome: Bool { !chromeOnHover || hovering || isOpen }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                if let tip {
+                    HintMark(text: tip)
+                        .opacity(showChrome ? 1 : 0)
+                        .allowsHitTesting(showChrome)
+                        .accessibilityHidden(!showChrome)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .opacity(showChrome ? 1 : 0)
+                    .accessibilityHidden(!showChrome)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: showChrome)
+    }
+}
+
 /// Source icon menu: system dropdown indicator hidden; custom chevron only while hovering (no reserved space).
 private struct SourceIconMenuControl: View {
     let symbol: String
@@ -1062,7 +1131,17 @@ private struct SceneSourceTitleBar<Icon: View>: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, weight: .semibold))
                     .focused(sourceNameFocused)
-                    .frame(minWidth: 72, maxWidth: 220, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .frame(minWidth: 88, maxWidth: 220, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1.2)
+                    }
                     .onAppear {
                         // Panel must be key, then field first-responder — order matters for LSUIElement.
                         DispatchQueue.main.async {
