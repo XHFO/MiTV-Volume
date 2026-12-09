@@ -41,8 +41,8 @@ import VolumeCore
         let hosting = NSHostingView(rootView: root)
         configureHosting(hosting)
 
-        let fitting = hosting.fittingSize
-        let placed = placedFrame(
+        let fitting = measuredContentSize(for: hosting)
+        let placed = frameForPresentation(
             preferredSize: NSSize(width: drawerWidth, height: max(fitting.height, 140)),
             relativeTo: button,
             in: buttonWindow
@@ -124,8 +124,8 @@ import VolumeCore
         hosting.invalidateIntrinsicContentSize()
         hosting.needsLayout = true
         hosting.layoutSubtreeIfNeeded()
-        let fitting = hosting.fittingSize
-        let placed = placedFrame(
+        let fitting = measuredContentSize(for: hosting)
+        let placed = frameForPresentation(
             preferredSize: NSSize(width: drawerWidth, height: max(fitting.height, 140)),
             relativeTo: button,
             in: buttonWindow
@@ -171,6 +171,26 @@ import VolumeCore
         hosting.layer?.isOpaque = false
     }
 
+    /// `fittingSize` collapses `ScrollView` content to a stub (~140pt), which made
+    /// marketing captures look like a broken truncated panel. Prefer a full drawer
+    /// height in screenshot demo; otherwise clamp fittingSize into the normal range.
+    private func measuredContentSize(for hosting: NSHostingView<ControlPanelRoot>) -> NSSize {
+        if Self.isScreenshotDemoProcess {
+            // Match previous 0.9.0 site shots (~600pt content @2x → ~1200px).
+            return NSSize(width: drawerWidth, height: preferredMaxHeight)
+        }
+        let fitted = hosting.fittingSize.height
+        let height = min(preferredMaxHeight, max(fitted, 140))
+        return NSSize(width: drawerWidth, height: height)
+    }
+
+    private static var isScreenshotDemoProcess: Bool {
+        let flag = ProcessInfo.processInfo.environment["MITV_SCREENSHOT_DEMO"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return flag == "1" || flag == "true" || flag == "yes"
+    }
+
     private func makeGlassChrome(hosting: NSHostingView<ControlPanelRoot>, size: NSSize) -> NSView {
         if GlassAppearance.reduceTransparency {
             return makeMenuMaterialChrome(hosting: hosting, size: size)
@@ -214,6 +234,32 @@ import VolumeCore
         return effect
     }
 
+    private func frameForPresentation(
+        preferredSize: NSSize,
+        relativeTo button: NSStatusBarButton,
+        in buttonWindow: NSWindow
+    ) -> NSRect {
+        if Self.isScreenshotDemoProcess {
+            return screenshotDemoFrame(size: preferredSize)
+        }
+        return placedFrame(preferredSize: preferredSize, relativeTo: button, in: buttonWindow)
+    }
+
+    /// Full drawer, centered — status-item anchoring was crushing demo captures to ~140pt.
+    private func screenshotDemoFrame(size: NSSize) -> NSRect {
+        let visible = NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let width = size.width
+        let height = min(preferredMaxHeight, max(size.height, 500))
+        return NSRect(
+            x: visible.midX - width / 2,
+            y: visible.midY - height / 2,
+            width: width,
+            height: height
+        )
+    }
+
     /// Fit the panel on-screen under the status item. When content grows past the
     /// space below the menu bar, raise and/or clamp height so options stay visible.
     private func placedFrame(
@@ -253,7 +299,17 @@ import VolumeCore
             if capped >= 140 { height = min(height, capped) }
         }
 
-        return NSRect(origin: origin, size: NSSize(width: width, height: height))
+        var frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        // Status-item coords can be nonsense when launched headless / demo — never leave the panel off-screen.
+        let intersectsScreen = NSScreen.screens.contains { $0.frame.intersects(frame) }
+        if !intersectsScreen {
+            let fallback = NSScreen.main?.visibleFrame ?? visible
+            frame.origin = NSPoint(
+                x: fallback.midX - width / 2,
+                y: min(fallback.maxY - height - 24, max(fallback.minY + margin, fallback.midY - height / 2))
+            )
+        }
+        return frame
     }
 
     private func installClickMonitors(statusButton: NSStatusBarButton) {

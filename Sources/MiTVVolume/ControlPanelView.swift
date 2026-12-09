@@ -132,9 +132,10 @@ struct ControlPanelView: View {
         return "speaker.wave.3.fill"
     }
 
-    @ViewBuilder
     private var volumeSlider: some View {
-        let slider = Slider(
+        // Custom control (native NSSlider track washes grey on glass; custom NSSliderCell
+        // broke hit-testing). Accent track + white knob; glass only while dragging.
+        SoundMenuStyleVolumeSlider(
             value: Binding(
                 get: { isDraggingVolume ? draftVolume : model.volumeScalar },
                 set: { newValue in
@@ -144,26 +145,30 @@ struct ControlPanelView: View {
                     }
                 }
             ),
-            in: 0...1
-        ) { editing in
-            isDraggingVolume = editing
-            if editing {
-                draftVolume = model.volumeScalar
-            } else {
-                actions.setVolume(draftVolume)
+            isEnabled: !model.activating && model.isSessionReady,
+            onEditingChanged: { editing in
+                isDraggingVolume = editing
+                if editing {
+                    draftVolume = model.volumeScalar
+                } else {
+                    actions.setVolume(draftVolume)
+                }
             }
-        }
-        .controlSize(.small)
-        .disabled(model.activating || !model.isSessionReady)
-
-        if #available(macOS 26.0, *) {
-            slider
-                .tint(.primary.opacity(0.85))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            slider
+        )
+        .frame(height: 28)
+        .accessibilityLabel("音量")
+        .accessibilityValue(Text("\(Int(((isDraggingVolume ? draftVolume : model.volumeScalar) * 100).rounded()))%"))
+        .accessibilityAdjustableAction { direction in
+            let step: Float = 0.05
+            let current = isDraggingVolume ? draftVolume : model.volumeScalar
+            let next: Float
+            switch direction {
+            case .increment: next = min(1, current + step)
+            case .decrement: next = max(0, current - step)
+            @unknown default: return
+            }
+            draftVolume = next
+            actions.setVolume(next)
         }
     }
 
@@ -978,6 +983,98 @@ struct ControlPanelView: View {
                         .opacity(bloom * intensity)
                         .allowsHitTesting(false)
                 }
+            }
+    }
+}
+
+/// Reliable Sound-menu-ish volume control inside glass panels.
+/// Accent track is drawn in SwiftUI; knob is a normal drag target (white at rest,
+/// Liquid Glass only while dragging — permanent glass broke hit-testing / feel).
+private struct SoundMenuStyleVolumeSlider: View {
+    @Binding var value: Float
+    var isEnabled: Bool = true
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    @State private var dragging = false
+
+    private let trackHeight: CGFloat = 4
+    private let thumbWidth: CGFloat = 20
+    private let thumbHeight: CGFloat = 16
+    private var accent: Color { Color(nsColor: .controlAccentColor) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 14)
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let clamped = CGFloat(min(1, max(0, value)))
+                let travel = max(1, width - thumbWidth)
+                let thumbX = clamped * travel
+                let fillWidth = max(trackHeight, thumbX + thumbWidth * 0.5)
+
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.16))
+                        .frame(height: trackHeight)
+
+                    Capsule(style: .continuous)
+                        .fill(accent)
+                        .frame(width: fillWidth, height: trackHeight)
+
+                    thumb
+                        .frame(width: thumbWidth, height: thumbHeight)
+                        .offset(x: thumbX)
+                }
+                .frame(width: width, height: geo.size.height, alignment: .leading)
+                .contentShape(Rectangle())
+                .gesture(drag(in: width))
+                .opacity(isEnabled ? 1 : 0.45)
+                .allowsHitTesting(isEnabled)
+            }
+
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+        }
+        .animation(.easeOut(duration: 0.12), value: dragging)
+    }
+
+    @ViewBuilder
+    private var thumb: some View {
+        if #available(macOS 26.0, *), dragging {
+            Capsule(style: .continuous)
+                .fill(Color.clear)
+                .glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            Capsule(style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.1), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.22), radius: 1.2, y: 0.5)
+        }
+    }
+
+    private func drag(in width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { gesture in
+                if !dragging {
+                    dragging = true
+                    onEditingChanged(true)
+                }
+                let travel = max(1, width - thumbWidth)
+                let x = min(width - thumbWidth / 2, max(thumbWidth / 2, gesture.location.x))
+                value = Float((x - thumbWidth / 2) / travel)
+            }
+            .onEnded { _ in
+                dragging = false
+                onEditingChanged(false)
             }
     }
 }

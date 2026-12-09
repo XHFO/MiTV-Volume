@@ -68,11 +68,31 @@ import VolumeCore
         }
         search()
         if isScreenshotDemo {
+            // Optional: MITV_SCREENSHOT_APPEARANCE=light|dark for marketing captures.
+            let appearanceFlag = ProcessInfo.processInfo.environment["MITV_SCREENSHOT_APPEARANCE"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            switch appearanceFlag {
+            case "dark":
+                NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "light":
+                NSApp.appearance = NSAppearance(named: .aqua)
+            default:
+                break
+            }
             // Auto-open so capture scripts don't need a menu-bar click.
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.refreshPanel()
                 self.panel.present(relativeTo: self.item.button, model: self.panelModel, actions: self.panelActions())
+                // Second pass: SwiftUI fittingSize is often stubby on first present.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.refreshPanel()
+                    self?.panel.relayoutToFittingSize()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                    self?.panel.relayoutToFittingSize()
+                }
             }
         }
     }
