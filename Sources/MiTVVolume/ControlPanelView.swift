@@ -271,20 +271,25 @@ struct ControlPanelView: View {
     private var sceneSection: some View {
         VStack(spacing: 0) {
             sectionLabel(
-                "场景预设",
+                "流光溢彩灯光场景",
                 symbol: "sparkles",
                 tip: model.xhflowPaired
                     ? "需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。"
-                    : "选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。"
+                    : "选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。",
+                tipOnHover: true
             )
             if let scene = model.activeScene {
                 HStack(spacing: 6) {
-                    Image(systemName: scene.symbolName)
+                    accentGlowSymbol(
+                        scene.symbolName,
+                        tint: sceneLabelColor(scene, selected: true),
+                        size: 12,
+                        intensity: 1
+                    )
+                    Text(verbatim: "当前场景 " + scene.label)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(sceneTint(scene))
-                    Text("当前 · \(scene.label)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(sceneLabelColor(scene, selected: true))
+                        .fixedSize(horizontal: true, vertical: false)
                     if model.syncEnabledOnTV {
                         Text("同步中")
                             .font(.system(size: 11, weight: .medium))
@@ -326,93 +331,54 @@ struct ControlPanelView: View {
     }
 
     private func sceneRow(_ input: TVInputState) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sourceIdentityRow(input)
+        VStack(alignment: .leading, spacing: 6) {
+            sceneSourceTitleRow(input)
                 .padding(.horizontal, Metrics.hPad)
 
+            // Extra vertical padding + disabled clip so chip glow can bloom past the row.
             ScrollView(.horizontal, showsIndicators: false) {
                 sceneChipRow(for: input)
                     .padding(.horizontal, Metrics.hPad)
+                    .padding(.vertical, 14)
             }
+            .scrollClipDisabled()
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 
-    private func sourceIdentityRow(_ input: TVInputState) -> some View {
-        HStack(spacing: 10) {
-            sourceIconMenu(input)
-
-            if editingSourceID == input.identifier {
-                TextField("信号源名称", text: $editingSourceName)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
-                    .focused($sourceNameFocused)
-                    .onSubmit { commitSourceRename(input) }
-                    .onExitCommand { cancelSourceRename() }
-                    .onChange(of: sourceNameFocused) { focused in
-                        if !focused, editingSourceID == input.identifier {
-                            commitSourceRename(input)
-                        }
-                    }
-            } else {
-                Button {
-                    beginSourceRename(input)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(model.displayName(for: input))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: "pencil")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("点击编辑信号源名称")
-            }
-
-            if input.identifier == model.computerInputID {
-                Text("电脑")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
+    /// Source title bar: video-port icon only appears while the pointer is over this row.
+    private func sceneSourceTitleRow(_ input: TVInputState) -> some View {
+        SceneSourceTitleBar(
+            title: model.displayName(for: input),
+            isComputer: input.identifier == model.computerInputID,
+            isEditing: editingSourceID == input.identifier,
+            editingName: $editingSourceName,
+            sourceNameFocused: $sourceNameFocused,
+            icon: {
+                sourceIconMenu(input)
+            },
+            onBeginEdit: { beginSourceRename(input) },
+            onCommit: { commitSourceRename(input) },
+            onCancel: { cancelSourceRename() }
+        )
     }
 
     private func sourceIconMenu(_ input: TVInputState) -> some View {
-        Menu {
-            ForEach(SourceIconChoice.allCases) { choice in
-                Button {
-                    actions.setSourceIcon(input.identifier, choice.symbol)
-                } label: {
-                    Label(choice.title, systemImage: choice.symbol)
-                }
-            }
-            Divider()
-            Button("恢复默认图标") {
-                actions.setSourceIcon(input.identifier, nil)
-            }
-        } label: {
-            Image(systemName: model.displaySymbol(for: input))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(sourceTint(input.identifier))
-                .frame(width: Metrics.icon, height: Metrics.icon)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("更换信号源图标")
+        SourceIconMenuControl(
+            symbol: model.displaySymbol(for: input),
+            tint: sourceTint(input.identifier),
+            iconWidth: Metrics.icon,
+            onPick: { actions.setSourceIcon(input.identifier, $0) },
+            onReset: { actions.setSourceIcon(input.identifier, nil) }
+        )
     }
 
     private func beginSourceRename(_ input: TVInputState) {
-        editingSourceID = input.identifier
         editingSourceName = model.displayName(for: input)
-        DispatchQueue.main.async {
-            sourceNameFocused = true
-        }
+        editingSourceID = input.identifier
+        // Nonactivating menu panel must become key before TextField can accept typing.
+        actions.focusPanelForEditing()
+        // Focus is applied in the TextField.onAppear once the field is mounted.
     }
 
     private func commitSourceRename(_ input: TVInputState) {
@@ -437,12 +403,14 @@ struct ControlPanelView: View {
                 sceneChip(input: input, preset: preset)
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
 
         if #available(macOS 26.0, *) {
             // Shared sampling region so neighboring tinted chips refract into each other.
             GlassEffectContainer(spacing: 10) {
                 chips
             }
+            .fixedSize(horizontal: true, vertical: false)
         } else {
             chips
         }
@@ -452,62 +420,97 @@ struct ControlPanelView: View {
     private func sceneChip(input: TVInputState, preset: ScenePreset) -> some View {
         let selected = model.preset(for: input.identifier) == preset
         let tint = sceneTint(preset)
+        let labelColor = sceneLabelColor(preset, selected: selected)
         let label = HStack(spacing: 4) {
             Image(systemName: preset.symbolName)
                 .font(.system(size: 11, weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
+                // Monochrome when selected so glass tint doesn't muddy hierarchical layers.
+                .symbolRenderingMode(selected && preset != .off ? .monochrome : .hierarchical)
             Text(preset.label)
                 .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        .fixedSize(horizontal: true, vertical: false)
 
-        if #available(macOS 26.0, *) {
-            // Selected: light stained glass + vivid label. Idle: neutral clear glass.
+        // 「全关」：纯文字按钮，无玻璃卡片 / 无强调色光晕。
+        if preset == .off {
             Button {
                 actions.bindScene(input.identifier, preset)
             } label: {
                 label
-                    .foregroundStyle(selected ? tint : Color.primary.opacity(0.92))
+                    .foregroundStyle(selected ? Color.secondary : Color.primary.opacity(0.55))
             }
             .buttonStyle(.plain)
-            .glassEffect(
-                selected
-                    ? .clear.tint(tint.opacity(colorScheme == .dark ? 0.34 : 0.28)).interactive()
-                    : .clear.interactive(),
-                in: .capsule
-            )
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        selected
-                            ? Color.white.opacity(colorScheme == .dark ? 0.38 : 0.55)
-                            : Color.primary.opacity(0.10),
-                        lineWidth: 0.8
-                    )
-            }
-            .glassEffectID("\(input.identifier)-\(preset.rawValue)", in: sceneGlassNamespace)
             .disabled(model.sceneBusy || model.activating)
         } else {
-            Button {
-                actions.bindScene(input.identifier, preset)
-            } label: {
-                label
-                    .foregroundStyle(selected ? tint : Color.primary)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(selected ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+            // Glow sibling under glass — not in the glassEffect chain.
+            let glowOuter = colorScheme == .dark ? 0.40 : 0.26
+            let glowInner = colorScheme == .dark ? 0.58 : 0.36
+
+            ZStack {
+                if selected {
+                    Capsule(style: .continuous)
+                        .fill(tint.opacity(glowOuter))
+                        .blur(radius: 16)
+                        .scaleEffect(1.45)
+                        .allowsHitTesting(false)
+                    Capsule(style: .continuous)
+                        .fill(tint.opacity(glowInner))
+                        .blur(radius: 8)
+                        .scaleEffect(1.18)
+                        .allowsHitTesting(false)
+                }
+
+                if #available(macOS 26.0, *) {
+                    Button {
+                        actions.bindScene(input.identifier, preset)
+                    } label: {
+                        label
+                            .foregroundStyle(labelColor)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(
+                        selected
+                            ? .clear.tint(tint.opacity(colorScheme == .dark ? 0.34 : 0.26)).interactive()
+                            : .clear.interactive(),
+                        in: .capsule
                     )
                     .overlay {
                         Capsule(style: .continuous)
                             .strokeBorder(
-                                selected ? tint.opacity(0.45) : Color.primary.opacity(0.10),
-                                lineWidth: 1
+                                selected
+                                    ? Color.white.opacity(colorScheme == .dark ? 0.38 : 0.55)
+                                    : Color.primary.opacity(0.10),
+                                lineWidth: 0.8
                             )
                     }
+                    .glassEffectID("\(input.identifier)-\(preset.rawValue)", in: sceneGlassNamespace)
+                    .disabled(model.sceneBusy || model.activating)
+                } else {
+                    Button {
+                        actions.bindScene(input.identifier, preset)
+                    } label: {
+                        label
+                            .foregroundStyle(labelColor)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+                            )
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        selected ? tint.opacity(0.45) : Color.primary.opacity(0.10),
+                                        lineWidth: 1
+                                    )
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.sceneBusy || model.activating)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(model.sceneBusy || model.activating)
         }
     }
 
@@ -717,21 +720,16 @@ struct ControlPanelView: View {
             .padding(.horizontal, 12)
     }
 
-    private func sectionLabel(_ title: String, symbol: String, tip: String? = nil) -> some View {
-        HStack(spacing: 4) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-            if let tip {
-                HintMark(text: tip)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Metrics.hPad)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+    private func sectionLabel(
+        _ title: String,
+        symbol: String,
+        tip: String? = nil,
+        tipOnHover: Bool = false
+    ) -> some View {
+        SectionTitleBar(title: title, symbol: symbol, tip: tip, tipOnHover: tipOnHover)
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
     }
 
     private func scheduleRelayout() {
@@ -901,14 +899,26 @@ struct ControlPanelView: View {
             ?? model.windowDisplays.first?.id
     }
 
-    /// Prefer system palette — cleaner across light/dark than hand-tuned muddy HSB.
+    /// Ambilight-friendly accents on dark glass — distinct hues, similar luminance.
     private func sceneTint(_ preset: ScenePreset) -> Color {
-        switch preset.tint {
-        case .purple: return Color.purple
-        case .green: return Color.green
-        case .blue: return Color.blue
-        case .orange: return Color.orange
-        case .gray: return Color.secondary
+        switch preset {
+        case .cinema: return Color(red: 0.95, green: 0.40, blue: 0.55) // rose
+        case .game: return Color(red: 0.18, green: 0.82, blue: 0.70)   // teal
+        case .office: return Color(red: 0.39, green: 0.64, blue: 1.00) // sky
+        case .night: return Color(red: 0.98, green: 0.70, blue: 0.22)  // amber
+        case .off: return Color(red: 0.66, green: 0.68, blue: 0.74)    // unused on chip
+        }
+    }
+
+    /// Brighter label/icon color for selected accent chips (avoids gray glass mud).
+    private func sceneLabelColor(_ preset: ScenePreset, selected: Bool) -> Color {
+        guard selected else { return Color.primary.opacity(0.92) }
+        switch preset {
+        case .cinema: return Color(red: 1.00, green: 0.72, blue: 0.80)
+        case .game: return Color(red: 0.55, green: 0.98, blue: 0.88)
+        case .office: return Color(red: 0.72, green: 0.86, blue: 1.00)
+        case .night: return Color(red: 1.00, green: 0.88, blue: 0.52)
+        case .off: return Color.secondary
         }
     }
 
@@ -921,5 +931,177 @@ struct ControlPanelView: View {
         case "34", "__builtin__": return Color.secondary
         default: return Color.primary
         }
+    }
+
+    /// Accent glyph with bloom *behind* the sharp symbol (kept in light + dark).
+    @ViewBuilder
+    private func accentGlowSymbol(
+        _ systemName: String,
+        tint: Color,
+        size: CGFloat,
+        intensity: CGFloat,
+        hierarchical: Bool = false
+    ) -> some View {
+        let bloom = colorScheme == .dark ? 0.55 : 0.38
+        Image(systemName: systemName)
+            .font(.system(size: size, weight: .semibold))
+            .symbolRenderingMode(hierarchical ? .hierarchical : .monochrome)
+            .foregroundStyle(tint)
+            .background {
+                if intensity > 0 {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: size * 2.4, height: size * 2.4)
+                        .blur(radius: size * 1.2)
+                        .opacity(bloom * intensity)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// Section title; optional tip mark appears only while the pointer is over the title bar.
+private struct SectionTitleBar: View {
+    let title: String
+    let symbol: String
+    let tip: String?
+    var tipOnHover: Bool = false
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .labelStyle(.titleAndIcon)
+            if let tip {
+                HintMark(text: tip)
+                    .opacity(!tipOnHover || hovering ? 1 : 0)
+                    .allowsHitTesting(!tipOnHover || hovering)
+                    .accessibilityHidden(tipOnHover && !hovering)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// Source icon menu: system dropdown indicator hidden; custom chevron only while hovering (no reserved space).
+private struct SourceIconMenuControl: View {
+    let symbol: String
+    let tint: Color
+    let iconWidth: CGFloat
+    let onPick: (String) -> Void
+    let onReset: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Menu {
+                ForEach(SourceIconChoice.allCases) { choice in
+                    Button {
+                        onPick(choice.symbol)
+                    } label: {
+                        Label(choice.title, systemImage: choice.symbol)
+                    }
+                }
+                Divider()
+                Button("恢复默认图标", action: onReset)
+            } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: iconWidth, height: iconWidth)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+
+            if hovering {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.tertiary)
+                    .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
+        }
+        .fixedSize()
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help("更换信号源图标")
+    }
+}
+
+/// Scene source title bar: user icon always visible; edit pencil only while hovering.
+private struct SceneSourceTitleBar<Icon: View>: View {
+    let title: String
+    let isComputer: Bool
+    let isEditing: Bool
+    @Binding var editingName: String
+    var sourceNameFocused: FocusState<Bool>.Binding
+    @ViewBuilder var icon: () -> Icon
+    let onBeginEdit: () -> Void
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+
+    @State private var hovering = false
+
+    private var showEditChrome: Bool { hovering || isEditing }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon()
+
+            if isEditing {
+                TextField("信号源名称", text: $editingName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .semibold))
+                    .focused(sourceNameFocused)
+                    .frame(minWidth: 72, maxWidth: 220, alignment: .leading)
+                    .onAppear {
+                        // Panel must be key, then field first-responder — order matters for LSUIElement.
+                        DispatchQueue.main.async {
+                            sourceNameFocused.wrappedValue = true
+                        }
+                    }
+                    .onSubmit(onCommit)
+                    .onExitCommand(perform: onCancel)
+            } else {
+                Button {
+                    onBeginEdit()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .opacity(showEditChrome ? 1 : 0)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("点击编辑信号源名称")
+            }
+
+            if isComputer {
+                Text("电脑")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: showEditChrome)
     }
 }

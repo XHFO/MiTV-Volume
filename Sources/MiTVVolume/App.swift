@@ -164,6 +164,9 @@ import VolumeCore
             },
             relayoutPanel: { [weak self] in
                 self?.panel.relayoutToFittingSize()
+            },
+            focusPanelForEditing: { [weak self] in
+                self?.panel.makeKeyForEditing()
             }
         )
     }

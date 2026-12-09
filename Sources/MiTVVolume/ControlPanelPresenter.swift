@@ -51,7 +51,8 @@ import VolumeCore
 
         let chrome = makeGlassChrome(hosting: hosting, size: placed.size)
 
-        let panel = NSPanel(
+        // Nonactivating + keyable: stays out of the way until a TextField needs typing.
+        let panel = KeyablePanel(
             contentRect: NSRect(origin: .zero, size: placed.size),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
@@ -79,6 +80,13 @@ import VolumeCore
         panel.orderFrontRegardless()
         installClickMonitors(statusButton: button)
         appearanceObserver.startPollingWhileVisible()
+    }
+
+    /// Call before focusing a TextField — menu-bar panels otherwise accept selection but not keys.
+    func makeKeyForEditing() {
+        guard let panel else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
     }
 
     func dismiss() {
@@ -316,6 +324,13 @@ struct ControlPanelActions {
     var renameSource: (String, String?) -> Void = { _, _ in }
     var setSourceIcon: (String, String?) -> Void = { _, _ in }
     var relayoutPanel: () -> Void = {}
+    var focusPanelForEditing: () -> Void = {}
+}
+
+/// Status-item drawer must be able to become key so TextFields receive keystrokes.
+private final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 private struct ControlPanelRoot: View {
