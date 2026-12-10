@@ -8,11 +8,15 @@
 
 可与电视端 [XH 光流 · XHFlow](https://github.com/XHFO/XHFlow) 配合：在 Mac 上同步电视音量，并读取电视信号源、按输入绑定灯光场景预设；电视需安装并运行 XH 光流且配置后台可用。
 
-## 界面预览（旧版）
+## 界面预览
 
-<img src="docs/screenshots/settings-v0.5.0.png" alt="小米电视音量 v0.5.0 的真实设置界面局部，显示音频设备、同步等待和信号源切换设置" width="420">
+<p>
+<img src="docs/screenshots/panel-v0.9.0-light.png" alt="小米电视音量 0.9.0 浅色菜单栏面板，桌面壁纸透过 Liquid Glass 可见" width="280">
+&nbsp;
+<img src="docs/screenshots/panel-v0.9.0-dark.png" alt="小米电视音量 0.9.0 深色菜单栏面板，桌面壁纸透过 Liquid Glass 可见" width="280">
+</p>
 
-以下是 v0.5.0 的历史窗口截图；0.6.0 已改为仅菜单栏操作。v0.5.0 在 macOS 上运行时的真实截图，仅裁剪设置区域；与 [XHFO.NET 官网](https://xhfo.net/#mitv-volume)使用同一素材。截图说明见[素材记录](docs/screenshots/README.md)。
+0.9.0 菜单栏控制面板（浅色 / 深色），在真实桌面壁纸上截取以体现 Liquid Glass。与 [XHFO.NET 官网](https://xhfo.net/#mitv-volume)使用同一素材。截图说明见[素材记录](docs/screenshots/README.md)。
 
 ## 功能
 
