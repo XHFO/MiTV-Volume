@@ -245,10 +245,15 @@ import VolumeCore
         return placedFrame(preferredSize: preferredSize, relativeTo: button, in: buttonWindow)
     }
 
-    /// Full drawer, centered — status-item anchoring was crushing demo captures to ~140pt.
+    /// Full drawer centered for marketing captures.
+    /// Prefer the menu-bar/`main` screen so glass samples that display's wallpaper
+    /// (pointer can sit on a left external display with negative global coords).
     private func screenshotDemoFrame(size: NSSize) -> NSRect {
-        let visible = NSScreen.main?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
+        let screen = NSScreen.main
+            ?? NSScreen.screens.max(by: {
+                ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height)
+            })
+        let visible = screen?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width = size.width
         let height = min(preferredMaxHeight, max(size.height, 500))

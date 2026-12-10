@@ -15,6 +15,8 @@ struct ControlPanelView: View {
     @State private var expandWindow = false
     @State private var expandAppearance = false
     @State private var expandSystem = false
+    /// Persisted: not every TV installs XH 光流 / 流光溢彩.
+    @AppStorage("SceneSectionExpanded") private var expandScenes = true
     @State private var draftVolume: Float = 0
     @State private var isDraggingVolume = false
     @State private var editingSourceID: String?
@@ -41,7 +43,17 @@ struct ControlPanelView: View {
                         hairline
                     }
 
-                    sceneSection
+                    disclosure(
+                        "流光溢彩",
+                        symbol: "sparkles",
+                        isOpen: $expandScenes,
+                        tip: model.xhflowPaired
+                            ? "灯光场景按信号源绑定。需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。未使用时可折叠本段。"
+                            : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。未使用时可折叠本段。",
+                        chromeOnHover: true
+                    ) {
+                        sceneSectionBody
+                    }
                     hairline
 
                     disclosure(
@@ -275,54 +287,45 @@ struct ControlPanelView: View {
         .disabled(!model.canEnable || model.activating)
     }
 
-    private var sceneSection: some View {
-        VStack(spacing: 0) {
-            sectionLabel(
-                "流光溢彩",
-                symbol: "sparkles",
-                tip: model.xhflowPaired
-                    ? "灯光场景按信号源绑定。需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。"
-                    : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。",
-                tipOnHover: true
-            )
-            if let scene = model.activeScene {
-                HStack(spacing: 6) {
-                    accentGlowSymbol(
-                        scene.symbolName,
-                        tint: sceneLabelColor(scene, selected: true),
-                        size: 12,
-                        intensity: 1
-                    )
-                    Text("当前 · \(scene.label)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(sceneLabelColor(scene, selected: true))
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    if model.syncEnabledOnTV {
-                        Text("同步中")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, Metrics.hPad)
-                .padding(.bottom, 4)
-            }
-
-            if !model.xhflowPaired {
-                noteRow(
-                    model.xhflowHost.map { "正在连接 \($0)…" } ?? "请先选择电视",
-                    symbol: "cable.connector"
+    @ViewBuilder
+    private var sceneSectionBody: some View {
+        if let scene = model.activeScene {
+            HStack(spacing: 6) {
+                accentGlowSymbol(
+                    scene.symbolName,
+                    tint: sceneLabelColor(scene, selected: true, emphasize: false),
+                    size: 12,
+                    intensity: 1
                 )
-                menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
-                if model.xhflowHost != nil {
-                    menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
+                Text("当前 · \(scene.label)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(sceneLabelColor(scene, selected: true, emphasize: false))
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                if model.syncEnabledOnTV {
+                    Text("同步中")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-            } else if model.sourceInputs.isEmpty {
-                noteRow("等待信号源列表…", symbol: "cable.connector")
-            } else {
-                ForEach(model.sourceInputs, id: \.identifier) { input in
-                    sceneRow(input)
-                }
+            }
+            .padding(.horizontal, Metrics.hPad)
+            .padding(.bottom, 4)
+        }
+
+        if !model.xhflowPaired {
+            noteRow(
+                model.xhflowHost.map { "正在连接 \($0)…" } ?? "请先选择电视",
+                symbol: "cable.connector"
+            )
+            menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
+            if model.xhflowHost != nil {
+                menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
+            }
+        } else if model.sourceInputs.isEmpty {
+            noteRow("等待信号源列表…", symbol: "cable.connector")
+        } else {
+            ForEach(model.sourceInputs, id: \.identifier) { input in
+                sceneRow(input)
             }
         }
     }
@@ -459,32 +462,49 @@ struct ControlPanelView: View {
         .contentShape(Capsule())
 
         // 「全关」：纯文字按钮，无玻璃卡片 / 无强调色光晕；选中用字重 + checkmark。
+        // Use semantic primary/secondary — fixed low opacities wash out on light glass.
         if preset == .off {
             Button {
                 actions.bindScene(input.identifier, preset)
             } label: {
                 label
-                    .foregroundStyle(selected ? Color.primary.opacity(0.78) : Color.primary.opacity(0.48))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
             }
             .buttonStyle(.plain)
             .disabled(model.sceneBusy || model.activating)
             .help(selected ? "已关闭此信号源的灯光场景" : "关闭此信号源的灯光场景")
         } else {
-            // Glow sibling under glass — only for the emphasized selected chip.
-            let glowOuter = colorScheme == .dark ? 0.40 : 0.26
-            let glowInner = colorScheme == .dark ? 0.58 : 0.36
+            // Emphasized chip: luminous bloom + regular tinted glass + bright label.
+            // Light: white label on richer glass (not dark ink on pale tint).
+            let glowOuter = colorScheme == .dark ? 0.42 : 0.48
+            let glowInner = colorScheme == .dark ? 0.60 : 0.62
+            let glassTint = colorScheme == .dark ? 0.36 : 0.62
+            let selectedStroke = tint.opacity(colorScheme == .dark ? 0.55 : 0.72)
+            let specular = LinearGradient(
+                colors: colorScheme == .dark
+                    ? [Color.white.opacity(0.42), tint.opacity(0.25), Color.white.opacity(0.12)]
+                    : [Color.white.opacity(0.88), Color.white.opacity(0.35), tint.opacity(0.45)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
 
             ZStack {
                 if emphasize {
+                    // Soft luminous halo — white core + tint bloom for 光感.
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.55))
+                        .blur(radius: 7)
+                        .scaleEffect(1.08)
+                        .allowsHitTesting(false)
                     Capsule(style: .continuous)
                         .fill(tint.opacity(glowOuter))
-                        .blur(radius: 16)
-                        .scaleEffect(1.45)
+                        .blur(radius: 18)
+                        .scaleEffect(1.55)
                         .allowsHitTesting(false)
                     Capsule(style: .continuous)
                         .fill(tint.opacity(glowInner))
-                        .blur(radius: 8)
-                        .scaleEffect(1.18)
+                        .blur(radius: 9)
+                        .scaleEffect(1.22)
                         .allowsHitTesting(false)
                 }
 
@@ -494,25 +514,55 @@ struct ControlPanelView: View {
                     } label: {
                         label
                             .foregroundStyle(labelColor)
+                            .shadow(
+                                color: emphasize
+                                    ? (colorScheme == .dark
+                                        ? tint.opacity(0.35)
+                                        : Color.black.opacity(0.22))
+                                    : .clear,
+                                radius: emphasize ? 0.8 : 0,
+                                y: emphasize ? 0.4 : 0
+                            )
                     }
                     .buttonStyle(.plain)
+                    // Regular glass holds tint + refraction better than clear for selected chips.
                     .glassEffect(
                         emphasize
-                            ? .clear.tint(tint.opacity(colorScheme == .dark ? 0.34 : 0.26)).interactive()
+                            ? .regular.tint(tint.opacity(glassTint)).interactive()
                             : .clear.interactive(),
                         in: .capsule
                     )
                     .overlay {
+                        if emphasize {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(colorScheme == .dark ? 0.22 : 0.38),
+                                            Color.white.opacity(0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .center
+                                    )
+                                )
+                                .padding(1.2)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
                         Capsule(style: .continuous)
                             .strokeBorder(
                                 emphasize
-                                    ? Color.white.opacity(colorScheme == .dark ? 0.38 : 0.55)
-                                    : (selected
-                                        ? tint.opacity(colorScheme == .dark ? 0.55 : 0.42)
-                                        : Color.primary.opacity(0.10)),
-                                lineWidth: selected && !emphasize ? 1.1 : 0.8
+                                    ? AnyShapeStyle(specular)
+                                    : AnyShapeStyle(selected ? selectedStroke : Color.primary.opacity(0.12)),
+                                lineWidth: emphasize ? 1.25 : (selected ? 1.1 : 0.8)
                             )
                     }
+                    .shadow(
+                        color: emphasize ? tint.opacity(colorScheme == .dark ? 0.35 : 0.28) : .clear,
+                        radius: emphasize ? 8 : 0,
+                        y: emphasize ? 2 : 0
+                    )
                     .glassEffectID("\(input.identifier)-\(preset.rawValue)", in: sceneGlassNamespace)
                     .disabled(model.sceneBusy || model.activating)
                 } else {
@@ -525,19 +575,43 @@ struct ControlPanelView: View {
                                 Capsule(style: .continuous)
                                     .fill(
                                         emphasize
-                                            ? tint.opacity(0.16)
-                                            : (selected ? tint.opacity(0.08) : Color.primary.opacity(0.05))
+                                            ? tint.opacity(colorScheme == .dark ? 0.28 : 0.55)
+                                            : (selected
+                                                ? tint.opacity(colorScheme == .dark ? 0.08 : 0.22)
+                                                : Color.primary.opacity(0.05))
                                     )
                             )
+                            .overlay {
+                                if emphasize {
+                                    Capsule(style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color.white.opacity(0.35),
+                                                    Color.white.opacity(0)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .center
+                                            )
+                                        )
+                                        .padding(1)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .overlay {
                                 Capsule(style: .continuous)
                                     .strokeBorder(
                                         emphasize
-                                            ? tint.opacity(0.45)
-                                            : (selected ? tint.opacity(0.32) : Color.primary.opacity(0.10)),
-                                        lineWidth: 1
+                                            ? AnyShapeStyle(specular)
+                                            : AnyShapeStyle(selected ? selectedStroke : Color.primary.opacity(0.12)),
+                                        lineWidth: emphasize ? 1.25 : 1
                                     )
                             }
+                            .shadow(
+                                color: emphasize ? tint.opacity(0.30) : .clear,
+                                radius: emphasize ? 8 : 0,
+                                y: emphasize ? 2 : 0
+                            )
                     }
                     .buttonStyle(.plain)
                     .disabled(model.sceneBusy || model.activating)
@@ -916,8 +990,18 @@ struct ControlPanelView: View {
             ?? model.windowDisplays.first?.id
     }
 
-    /// Ambilight-friendly accents on dark glass — distinct hues, similar luminance.
+    /// Ambilight accents for glass tint / glow.
+    /// Light uses richer mid tones so tinted chips don't look washed on pale glass.
     private func sceneTint(_ preset: ScenePreset) -> Color {
+        if colorScheme == .light {
+            switch preset {
+            case .cinema: return Color(red: 0.86, green: 0.16, blue: 0.36) // vivid rose
+            case .game: return Color(red: 0.00, green: 0.58, blue: 0.48)   // vivid teal
+            case .office: return Color(red: 0.16, green: 0.40, blue: 0.92) // vivid blue
+            case .night: return Color(red: 0.90, green: 0.50, blue: 0.06)  // vivid amber
+            case .off: return Color(red: 0.42, green: 0.44, blue: 0.48)
+            }
+        }
         switch preset {
         case .cinema: return Color(red: 0.95, green: 0.40, blue: 0.55) // rose
         case .game: return Color(red: 0.18, green: 0.82, blue: 0.70)   // teal
@@ -927,11 +1011,28 @@ struct ControlPanelView: View {
         }
     }
 
-    /// Label/icon color — brightest when the chip is the emphasized selection.
+    /// Label/icon color on glass.
+    /// Dark: pastel accents stay readable on dark glass.
+    /// Light: saturated inks (≥4.5:1) so scene color still reads without washing out.
     private func sceneLabelColor(_ preset: ScenePreset, selected: Bool, emphasize: Bool = true) -> Color {
-        guard selected else { return Color.primary.opacity(0.92) }
+        guard selected else {
+            return colorScheme == .dark ? Color.primary.opacity(0.92) : Color.primary
+        }
+
+        if colorScheme == .light {
+            // Emphasized chip: bright label on tinted glass (HIG: color the surface).
+            if emphasize { return Color.white }
+            // Quiet selected / status line: saturated inks on the panel.
+            switch preset {
+            case .cinema: return Color(red: 0.72, green: 0.10, blue: 0.30)
+            case .game: return Color(red: 0.00, green: 0.46, blue: 0.38)
+            case .office: return Color(red: 0.12, green: 0.34, blue: 0.78)
+            case .night: return Color(red: 0.68, green: 0.36, blue: 0.04)
+            case .off: return Color.secondary
+            }
+        }
+
         if !emphasize {
-            // Quiet selected: readable, not neon.
             switch preset {
             case .cinema: return Color(red: 0.92, green: 0.62, blue: 0.70)
             case .game: return Color(red: 0.45, green: 0.84, blue: 0.76)
@@ -950,6 +1051,7 @@ struct ControlPanelView: View {
     }
 
     private func sourceTint(_ id: String) -> Color {
+        // System semantic colors adapt for light/dark; avoid washed custom pastels.
         switch id {
         case "23": return Color.blue
         case "24": return Color.indigo
@@ -960,7 +1062,8 @@ struct ControlPanelView: View {
         }
     }
 
-    /// Accent glyph with bloom *behind* the sharp symbol (kept in light + dark).
+    /// Accent glyph with bloom *behind* the sharp symbol.
+    /// Light mode: quieter bloom so the glyph stays sharp against pale glass.
     @ViewBuilder
     private func accentGlowSymbol(
         _ systemName: String,
@@ -969,7 +1072,7 @@ struct ControlPanelView: View {
         intensity: CGFloat,
         hierarchical: Bool = false
     ) -> some View {
-        let bloom = colorScheme == .dark ? 0.55 : 0.38
+        let bloom = colorScheme == .dark ? 0.55 : 0.40
         Image(systemName: systemName)
             .font(.system(size: size, weight: .semibold))
             .symbolRenderingMode(hierarchical ? .hierarchical : .monochrome)

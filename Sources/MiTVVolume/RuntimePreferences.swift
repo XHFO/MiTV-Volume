@@ -9,7 +9,9 @@ import VolumeCore
             "ShowMenuBarIcon": true,
             "StartInBackground": true,
             "VolumeQuietInterval": 0.5,
-            "WindowRestoreOnReturn": true
+            "WindowRestoreOnReturn": true,
+            // 流光溢彩 is optional (needs XH 光流 on the TV); remember the drawer state.
+            "SceneSectionExpanded": true
         ])
         migrateLegacySourceSelection()
         migrateWindowMovePreferences()
@@ -111,6 +113,11 @@ import VolumeCore
     var volumeQuietInterval: TimeInterval {
         get { defaults.double(forKey: "VolumeQuietInterval") }
         set { defaults.set(newValue, forKey: "VolumeQuietInterval") }
+    }
+    /// Whether the 流光溢彩 section is expanded in the menu-bar panel.
+    var sceneSectionExpanded: Bool {
+        get { defaults.bool(forKey: "SceneSectionExpanded") }
+        set { defaults.set(newValue, forKey: "SceneSectionExpanded") }
     }
     var sourceCustomNames: [String: String] {
         get { defaults.dictionary(forKey: "SourceCustomNames") as? [String: String] ?? [:] }
