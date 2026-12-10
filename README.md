@@ -4,7 +4,7 @@
 
 [下载安装包](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-**当前版本：0.9.0（预发布）。** 支持 macOS 14 及以上（Liquid Glass 面板需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
+**当前版本：0.10.0（预发布）。** 支持 macOS 14 及以上（Liquid Glass 面板与桌面「流光溢彩」小组件需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
 
 可与电视端 [XH 光流 · XHFlow](https://github.com/XHFO/XHFlow) 配合：在 Mac 上同步电视音量，并读取电视信号源、按输入绑定灯光场景预设；电视需安装并运行 XH 光流且配置后台可用。
 
@@ -28,6 +28,7 @@
 - 输出设备断开时隐藏代理，恢复连接后按此前状态恢复输出。
 - 仅菜单栏应用，无主窗口和 Dock 图标；点击常驻图标打开玻璃质感控制面板，电视、输出设备、等待时间、信号源、场景预设及登录自启均在面板中设置，各分区带 SF Symbol 图标。
 - 可与电视端 [XH 光流](https://github.com/XHFO/XHFlow) 配合：选定电视后按同一局域网 IP 自动连接，读取信号源并为每个输入绑定场景预设（观影 / 游戏 / 办公 / 夜间 / 全关）。**场景预设依赖电视已安装并运行 XH 光流**；连不上时可手动指定 IP，无需配对码。
+- **桌面小组件「流光溢彩」（macOS 26+）**：中号 / 小号可切换场景；右键编辑可绑定指定信号源；状态与菜单栏面板同步。
 - 可隐藏菜单栏图标；再次打开应用恢复菜单入口。
 
 ## 安装与设置
@@ -81,12 +82,13 @@ swift test --disable-sandbox
 ./scripts/build.sh
 ```
 
-默认生成 `dist/MiTV-Volume-0.9.0.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
+默认生成 `dist/MiTV-Volume-0.10.0.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
 
 目录：
 
-- `Sources/VolumeCore`：协议、音量同步、XH 光流信号源 / 场景预设与输出恢复逻辑。
-- `Sources/MiTVVolume`：macOS 菜单栏玻璃控制面板、音频桥接、内置启用流程与 XH 光流自动连接。
+- `Sources/VolumeCore`：协议、音量同步、XH 光流信号源 / 场景预设、小组件快照与深链逻辑。
+- `Sources/MiTVVolume`：macOS 菜单栏玻璃控制面板、音频桥接、内置启用流程、XH 光流自动连接与小组件桥接。
+- `Widget`：桌面「流光溢彩」WidgetKit 扩展（macOS 26+）。
 - `Driver`：修改后的 Proxy Audio Device；原设置应用仅保留为上游源码，不参与交付。
 - `Tests`：Swift 自动测试与实际 C++ 驱动入口测试。
 

@@ -4,13 +4,25 @@ let package = Package(
     name: "MiTVVolume",
     // Compile against current macOS SDK APIs (Liquid Glass). Runtime still
     // gates NSGlassEffectView with #available(macOS 26, *).
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("26.0")],
     products: [
         .executable(name: "MiTVVolume", targets: ["MiTVVolume"])
     ],
     targets: [
-        .target(name: "VolumeCore"),
-        .executableTarget(name: "MiTVVolume", dependencies: ["VolumeCore"]),
+        .target(
+            name: "VolumeCore",
+            linkerSettings: [
+                .linkedFramework("AppIntents")
+            ]
+        ),
+        .executableTarget(
+            name: "MiTVVolume",
+            dependencies: ["VolumeCore"],
+            linkerSettings: [
+                .linkedFramework("WidgetKit"),
+                .linkedFramework("AppIntents")
+            ]
+        ),
         .testTarget(name: "VolumeCoreTests", dependencies: ["VolumeCore"])
     ]
 )

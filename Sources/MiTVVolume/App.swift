@@ -61,7 +61,16 @@ import VolumeCore
             if open { self?.refreshScenes(force: true) }
         }
         item.isVisible = preferences.showMenuBarIcon || selectedTV == nil || selectedOutputUID == nil || defaults.bool(forKey: "PendingActivation")
+        installSceneWidgetBridge()
+        installWidgetURLHandler()
         refreshPanel()
+        drainPendingSceneBind()
+        // Widget taps can race app launch / LSUIElement activation — retry briefly.
+        for delay in [0.4, 1.0, 2.0] as [TimeInterval] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.drainPendingSceneBind()
+            }
+        }
         if selectedTV != nil && !defaults.bool(forKey: "PendingActivation") &&
             (AudioSetup.isReady || !ProxyDevice.isConnected(selectedOutputUID ?? "")) {
             start(activate: ProxyDevice.currentOutputUID == selectedOutputUID)
@@ -276,8 +285,108 @@ import VolumeCore
         panelModel.activeSourceID = sourceState?.identifier
         panelModel.lastSceneFeedbackSourceID = lastSceneBindSourceID
         applyScreenshotDemoIfNeeded()
+        WidgetBridge.publish(from: panelModel)
         if panel.isVisible {
             panel.refresh(model: panelModel, actions: panelActions())
+        }
+    }
+
+    private func installSceneWidgetBridge() {
+        guard #available(macOS 26.0, *) else { return }
+        SceneWidgetHub.bindHandler = { [weak self] sourceID, presetRaw in
+            guard let self else { return }
+            guard let preset = ScenePreset.parse(presetRaw) else {
+                throw BindSceneIntentError.invalidPreset
+            }
+            try await self.bindSceneAndWait(source: sourceID, preset: preset)
+        }
+        WidgetBridge.installPendingBindObserver { [weak self] in
+            self?.drainPendingSceneBind()
+        }
+    }
+
+    /// LSUIElement hosts often miss `application(_:open:)` unless Apple Events are wired.
+    private func installWidgetURLHandler() {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleGetURLEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
+    }
+
+    @objc private func handleGetURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent replyEvent: NSAppleEventDescriptor) {
+        guard let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let url = URL(string: raw) else { return }
+        handleWidgetURL(url)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.forEach(handleWidgetURL)
+    }
+
+    private func handleWidgetURL(_ url: URL) {
+        UserDefaults.standard.set(url.absoluteString, forKey: "LastWidgetURL")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "LastWidgetURLAt")
+        guard #available(macOS 26.0, *) else { return }
+        // Intent path may have queued the same bind; avoid double-apply.
+        PendingSceneBind.clear()
+        guard let bind = WidgetDeepLink.parseBind(url) else {
+            sceneMessage = "无法解析小组件链接"
+            menuMessage = sceneMessage
+            refreshPanel()
+            return
+        }
+        sceneMessage = "小组件：\(bind.preset.label)…"
+        menuMessage = sceneMessage
+        refreshPanel()
+        bindScene(source: bind.sourceID, preset: bind.preset)
+    }
+
+    private func drainPendingSceneBind() {
+        guard #available(macOS 26.0, *) else { return }
+        guard let pending = PendingSceneBind.load() else { return }
+        PendingSceneBind.clear()
+        let preset = pending.preset
+        bindScene(source: pending.sourceID, preset: preset)
+    }
+
+    /// Widget intent path — wait until the in-flight XH 光流 write finishes.
+    private func bindSceneAndWait(source: String, preset: ScenePreset) async throws {
+        guard let host = resolvedXHFlowHost() else {
+            lastSceneBindSourceID = source
+            sceneMessage = "请先选择电视，或手动指定 XH 光流 IP"
+            menuMessage = sceneMessage
+            refreshPanel()
+            throw BindSceneIntentError.missingSource
+        }
+        let token = xhflowTokenOrEmpty()
+        lastSceneBindSourceID = source
+        sceneBusy = true
+        sceneMessage = "正在写入…"
+        menuMessage = ""
+        refreshPanel()
+        defer {
+            sceneBusy = false
+            refreshPanel()
+        }
+        do {
+            let update = try await XHFlowClient.setSceneBinding(
+                host: host,
+                token: token,
+                source: source,
+                preset: preset
+            )
+            sceneBindings = SceneBindings.dictionary(from: update.bindings)
+            sceneMessage = update.message
+            menuMessage = ""
+            let status = try await XHFlowClient.status(host: host, token: token)
+            activeScene = status.scene
+            syncEnabledOnTV = status.enabled
+        } catch {
+            sceneMessage = error.localizedDescription
+            menuMessage = error.localizedDescription
+            throw error
         }
     }
 
