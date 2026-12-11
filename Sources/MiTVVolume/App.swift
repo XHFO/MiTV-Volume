@@ -39,6 +39,12 @@ import VolumeCore
     private var statusTitle = "未配置 · 请选择电视和输出设备"
     private var syncedVolume: TVVolume?
     private var xhflowReachable = false
+    private var xhflowNeedsPairing = false
+    private var xhflowAutoPairing = false
+    private var xhflowCompanionPaired = false
+    private var didOfferXHFlowPairingThisLaunch = false
+    private var localNetworkDenied = false
+    private var localNetworkProbeTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -76,6 +82,12 @@ import VolumeCore
             start(activate: ProxyDevice.currentOutputUID == selectedOutputUID)
         }
         search()
+        // Re-request Accessibility each launch while window move needs it, unless suppressed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.ensureAccessibilityPermission(promptIfNeeded: true)
+        }
+        // Local Network: system alert only appears while undetermined; denied needs Settings.
+        scheduleLocalNetworkCheck(remindIfDenied: true)
         if isScreenshotDemo {
             // Optional: MITV_SCREENSHOT_APPEARANCE=light|dark for marketing captures.
             let appearanceFlag = ProcessInfo.processInfo.environment["MITV_SCREENSHOT_APPEARANCE"]?
@@ -137,10 +149,13 @@ import VolumeCore
                 self?.menuMessage = ""
                 self?.refreshPanel()
             },
-            pairXHFlow: { [weak self] in self?.setManualXHFlowHost() },
+            pairXHFlow: { [weak self] in self?.setXHFlowPairing() },
+            enterXHFlowHost: { [weak self] in self?.setManualXHFlowHost() },
             clearXHFlow: { [weak self] in self?.clearXHFlowManualHost() },
+            clearXHFlowToken: { [weak self] in self?.clearXHFlowToken() },
             reconnectXHFlow: { [weak self] in
                 self?.xhflowReachable = false
+                self?.xhflowNeedsPairing = false
                 self?.startSourceMonitor()
                 self?.refreshScenes(force: true)
                 self?.refreshPanel()
@@ -164,6 +179,9 @@ import VolumeCore
             },
             selectWindowDisplay: { [weak self] id in self?.selectWindowDisplay(id) },
             openAccessibility: { WindowRelocator.openAccessibilitySettings() },
+            suppressAccessibilityPrompt: { [weak self] in self?.suppressAccessibilityPrompt() },
+            openLocalNetworkSettings: { LocalNetworkAccess.openSettings() },
+            suppressLocalNetworkPrompt: { [weak self] in self?.suppressLocalNetworkPrompt() },
             renameDevice: { [weak self] in self?.renameDevice() },
             resetDeviceName: { [weak self] in
                 self?.preferences.customDeviceName = ""
@@ -233,11 +251,15 @@ import VolumeCore
             panelModel.volumeConnected = false
         }
         let defaults = UserDefaults.standard
+        // Ready = persisted + matching current picks + sync worker alive (not merely selected).
         panelModel.isSessionReady = selectedTV != nil
             && selectedOutputUID != nil
             && outputs.contains(where: { $0.uid == selectedOutputUID })
+            && defaults.string(forKey: "TVHost") == selectedTV?.host
+            && defaults.string(forKey: "OutputUID") == selectedOutputUID
             && !defaults.bool(forKey: "PendingActivation")
             && !activating
+            && worker != nil
         panelModel.televisions = {
             var choices = televisions
             if let selectedTV, !choices.contains(selectedTV) { choices.insert(selectedTV, at: 0) }
@@ -261,9 +283,18 @@ import VolumeCore
         panelModel.xhflowHost = resolvedXHFlowHost()
         panelModel.xhflowManualHost = preferences.xhflowManualHost
         panelModel.xhflowPaired = xhflowReachable
+        panelModel.xhflowAutoPairing = xhflowAutoPairing
+        panelModel.xhflowCompanionPaired = xhflowCompanionPaired || preferences.xhflowCompanionToken != nil
+        panelModel.xhflowNeedsPairing = xhflowNeedsPairing
+        panelModel.xhflowHasToken = preferences.xhflowToken != nil
+        panelModel.xhflowHasCompanionToken = preferences.xhflowCompanionToken != nil
         panelModel.windowMoveOnAway = preferences.windowMoveOnAway
         panelModel.windowRestoreOnReturn = preferences.windowRestoreOnReturn
         panelModel.windowMoveTrusted = WindowRelocator.isTrusted
+        if WindowRelocator.isTrusted { preferences.accessibilityPromptSuppressed = false }
+        panelModel.accessibilityPromptSuppressed = preferences.accessibilityPromptSuppressed
+        panelModel.localNetworkDenied = localNetworkDenied
+        panelModel.localNetworkPromptSuppressed = preferences.localNetworkPromptSuppressed
         panelModel.stageManagerEnabled = WindowRelocator.isStageManagerEnabled
         panelModel.windowDisplays = WindowRelocator.availableDisplays().map {
             .init(id: $0.displayID, label: $0.label, isBuiltin: $0.isBuiltin)
@@ -361,7 +392,6 @@ import VolumeCore
             refreshPanel()
             throw BindSceneIntentError.missingSource
         }
-        let token = xhflowTokenOrEmpty()
         lastSceneBindSourceID = source
         sceneBusy = true
         sceneMessage = "正在写入…"
@@ -372,16 +402,20 @@ import VolumeCore
             refreshPanel()
         }
         do {
+            _ = try await ensureXHFlowConnected(host: host)
+            let token = xhflowTokenOrEmpty()
+            let companion = xhflowCompanionOrEmpty()
             let update = try await XHFlowClient.setSceneBinding(
                 host: host,
                 token: token,
+                companionToken: companion,
                 source: source,
                 preset: preset
             )
             sceneBindings = SceneBindings.dictionary(from: update.bindings)
             sceneMessage = update.message
             menuMessage = ""
-            let status = try await XHFlowClient.status(host: host, token: token)
+            let status = try await XHFlowClient.status(host: host, token: token, companionToken: companion)
             activeScene = status.scene
             syncEnabledOnTV = status.enabled
         } catch {
@@ -422,6 +456,9 @@ import VolumeCore
         panelModel.xhflowHost = tv.host
         panelModel.xhflowManualHost = nil
         panelModel.xhflowPaired = true
+        panelModel.xhflowCompanionPaired = true
+        panelModel.xhflowHasCompanionToken = true
+        panelModel.xhflowAutoPairing = false
         panelModel.sourceMessage = "电视当前: Type-C / DP 2"
         panelModel.sourceInputs = [typeC, hdmi1, hdmi2]
         panelModel.computerInputID = typeC.identifier
@@ -444,30 +481,32 @@ import VolumeCore
 
     private func selectTV(_ tv: DiscoveredTV) {
         selectedTV = tv
-        menuMessage = "选择已暂存，点“启用所选电视和设备”应用"
+        menuMessage = ""
         if preferences.xhflowManualHost == nil {
             xhflowReachable = false
+            xhflowNeedsPairing = false
             startSourceMonitor()
             refreshScenes(force: true)
         }
         refreshPanel()
+        applySelectionIfReady()
     }
 
     private func setManualTVHost() {
         panel.dismiss()
-        let alert = NSAlert()
-        alert.messageText = "手动填写电视 IP"
-        alert.informativeText = "自动搜索找不到电视，或电视不在本机 /24 网段时，可直接填写局域网 IPv4。保存前会探测该地址的音量接口。"
         let field = NSTextField(string: selectedTV?.host ?? UserDefaults.standard.string(forKey: "TVHost") ?? "")
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 26)
         field.placeholderString = "例如 192.168.1.80"
         field.setAccessibilityLabel("电视 IP")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "连接")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let response = runKeyAlert { alert in
+            alert.messageText = "手动填写电视 IP"
+            alert.informativeText = "自动搜索找不到电视，或电视不在本机 /24 网段时，可直接填写局域网 IPv4。保存前会探测该地址的音量接口。"
+            alert.accessoryView = field
+            alert.addButton(withTitle: "连接")
+            alert.addButton(withTitle: "取消")
+            alert.window.initialFirstResponder = field
+        }
+        guard response == .alertFirstButtonReturn else { return }
         let host: String
         do {
             host = try XHFlowClient.validatedHost(field.stringValue)
@@ -492,8 +531,6 @@ import VolumeCore
                     self.televisions[index] = live
                 }
                 self.selectTV(live)
-                self.menuMessage = "已选择 \(live.label)，点“启用所选电视和设备”应用"
-                self.refreshPanel()
             } else {
                 self.menuMessage = "无法连接 \(host)：请确认电视开机、同一局域网，且 6095 端口可达"
                 self.refreshPanel()
@@ -503,8 +540,25 @@ import VolumeCore
 
     private func selectOutput(_ uid: String) {
         selectedOutputUID = uid
-        menuMessage = "选择已暂存，点“启用所选电视和设备”应用"
+        menuMessage = ""
         refreshPanel()
+        applySelectionIfReady()
+    }
+
+    /// Persist and enable as soon as both a television and an output are chosen.
+    private func applySelectionIfReady() {
+        guard !activating,
+              let tv = selectedTV,
+              let uid = selectedOutputUID,
+              ((try? ProxyDevice.outputs()) ?? []).contains(where: { $0.uid == uid }) else { return }
+        let defaults = UserDefaults.standard
+        if worker != nil,
+           defaults.string(forKey: "TVHost") == tv.host,
+           defaults.string(forKey: "OutputUID") == uid,
+           !defaults.bool(forKey: "PendingActivation") {
+            return
+        }
+        save()
     }
 
     /// Preferred XH 光流 host: manual override, else the selected television IP.
@@ -517,24 +571,124 @@ import VolumeCore
         preferences.xhflowToken ?? ""
     }
 
+    private func xhflowCompanionOrEmpty() -> String {
+        preferences.xhflowCompanionToken ?? ""
+    }
+
+    /// status → 401 → companion pair → status. Persists the issued companion token.
+    private func ensureXHFlowConnected(host: String) async throws -> XHFlowStatus {
+        let hadCompanion = preferences.xhflowCompanionToken != nil
+        if !hadCompanion { xhflowAutoPairing = true }
+        defer { xhflowAutoPairing = false }
+        let result = try await XHFlowClient.ensureConnected(
+            host: host,
+            token: xhflowTokenOrEmpty(),
+            companionToken: xhflowCompanionOrEmpty(),
+            clientId: preferences.xhflowCompanionClientId
+        )
+        if !result.companionToken.isEmpty {
+            preferences.xhflowCompanionToken = result.companionToken
+            xhflowCompanionPaired = true
+        }
+        if result.didPair {
+            xhflowCompanionPaired = true
+            preferences.xhflowPairingPromptSuppressed = false
+        }
+        xhflowReachable = true
+        xhflowNeedsPairing = false
+        return result.status
+    }
+
+    /// LSUIElement / accessory apps don't receive keystrokes in alerts unless briefly regular.
+    @discardableResult
+    private func runKeyAlert(_ configure: (NSAlert) -> Void) -> NSApplication.ModalResponse {
+        let previous = NSApp.activationPolicy()
+        if previous != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        defer {
+            if previous != .regular {
+                NSApp.setActivationPolicy(previous)
+            }
+        }
+        let alert = NSAlert()
+        configure(alert)
+        return alert.runModal()
+    }
+
+    private func clipboardXHFlowToken() -> String? {
+        let raw = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty,
+              let token = try? XHFlowClient.validatedToken(raw),
+              !token.isEmpty else { return nil }
+        return token
+    }
+
+    private func applyXHFlowToken(_ token: String) {
+        preferences.xhflowToken = token
+        preferences.xhflowPairingPromptSuppressed = false
+        xhflowNeedsPairing = false
+        xhflowReachable = false
+        menuMessage = "已用二维码兜底配对，正在连接 XH 光流…"
+        startSourceMonitor()
+        refreshScenes(force: true)
+        refreshPanel()
+    }
+
+    private func setXHFlowPairing() {
+        panel.dismiss()
+        // Fallback only: companion auto-pair is the primary path.
+        if let token = clipboardXHFlowToken() {
+            applyXHFlowToken(token)
+            return
+        }
+        let response = runKeyAlert { alert in
+            alert.messageText = "二维码兜底配对"
+            alert.informativeText = "同网会自动配对。若仍失败，请升级电视端 XH 光流到 0.6.3+；或复制电视二维码链接后点「我已复制，开始配对」。"
+            alert.addButton(withTitle: "我已复制，开始配对")
+            alert.addButton(withTitle: "取消")
+            if preferences.xhflowToken != nil || preferences.xhflowCompanionToken != nil {
+                alert.addButton(withTitle: "清除凭证")
+            }
+        }
+        if response == .alertThirdButtonReturn {
+            clearXHFlowToken()
+            return
+        }
+        guard response == .alertFirstButtonReturn else {
+            if xhflowNeedsPairing { preferences.xhflowPairingPromptSuppressed = true }
+            refreshPanel()
+            return
+        }
+        if let token = clipboardXHFlowToken() {
+            applyXHFlowToken(token)
+        } else {
+            menuMessage = "剪贴板里没有有效的二维码链接。请升级电视端或再复制一次后重试。"
+            refreshPanel()
+        }
+    }
+
     private func setManualXHFlowHost() {
         panel.dismiss()
-        let alert = NSAlert()
-        alert.messageText = "手动指定 XH 光流地址"
-        alert.informativeText = "默认自动使用所选电视的局域网 IP。仅当电视音量发现的地址与 XH 光流不一致时，才需要手动填写。"
         let field = NSTextField(string: preferences.xhflowManualHost ?? resolvedXHFlowHost() ?? "")
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 26)
         field.placeholderString = "例如 192.168.1.80"
         field.setAccessibilityLabel("XH 光流 IP")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let response = runKeyAlert { alert in
+            alert.messageText = "手动指定 XH 光流地址"
+            alert.informativeText = "默认自动使用所选电视的局域网 IP。仅当电视音量发现的地址与 XH 光流不一致时，才需要手动填写。"
+            alert.accessoryView = field
+            alert.addButton(withTitle: "保存")
+            alert.addButton(withTitle: "取消")
+            alert.window.initialFirstResponder = field
+        }
+        guard response == .alertFirstButtonReturn else { return }
         do {
             preferences.xhflowManualHost = try XHFlowClient.validatedHost(field.stringValue)
             xhflowReachable = false
+            xhflowNeedsPairing = false
             menuMessage = "已指定 XH 光流地址 \(preferences.xhflowManualHost!)"
             startSourceMonitor()
             refreshScenes(force: true)
@@ -547,6 +701,7 @@ import VolumeCore
     private func clearXHFlowManualHost() {
         preferences.xhflowManualHost = nil
         xhflowReachable = false
+        xhflowNeedsPairing = false
         sourceState = nil
         sourceInputs = []
         activeScene = nil
@@ -560,9 +715,53 @@ import VolumeCore
         refreshPanel()
     }
 
+    private func clearXHFlowToken() {
+        preferences.xhflowToken = nil
+        preferences.xhflowCompanionToken = nil
+        xhflowCompanionPaired = false
+        preferences.xhflowPairingPromptSuppressed = false
+        xhflowReachable = false
+        xhflowNeedsPairing = false
+        sceneBindings = [:]
+        menuMessage = "已清除凭证，将重新自动配对"
+        startSourceMonitor()
+        refreshScenes(force: true)
+        refreshPanel()
+    }
+
+    private func handleXHFlowFailure(_ error: Error) {
+        xhflowReachable = false
+        if XHFlowClient.isNeedsUpgrade(error) || XHFlowClient.isNeedsPairing(error) {
+            xhflowNeedsPairing = true
+            sourceMessage = error.localizedDescription
+            sceneMessage = error.localizedDescription
+            offerXHFlowPairingIfNeeded()
+        } else {
+            sourceMessage = error.localizedDescription
+        }
+    }
+
+    private func offerXHFlowPairingIfNeeded() {
+        guard xhflowNeedsPairing, resolvedXHFlowHost() != nil else { return }
+        // Last-resort clipboard QR if the user already copied it.
+        if let token = clipboardXHFlowToken() {
+            applyXHFlowToken(token)
+            return
+        }
+        guard !didOfferXHFlowPairingThisLaunch,
+              !preferences.xhflowPairingPromptSuppressed else { return }
+        didOfferXHFlowPairingThisLaunch = true
+        DispatchQueue.main.async { [weak self] in
+            self?.setXHFlowPairing()
+        }
+    }
+
     private func toggleWindowMove() {
-        if !preferences.windowMoveOnAway && !WindowRelocator.isTrusted {
-            _ = WindowRelocator.requestTrust()
+        let enabling = !preferences.windowMoveOnAway
+        if enabling {
+            // Re-enable clears “don’t ask again” so the next launches can solicit again.
+            preferences.accessibilityPromptSuppressed = false
+            _ = ensureAccessibilityPermission(promptIfNeeded: true)
         }
         preferences.windowMoveOnAway.toggle()
         if !preferences.windowMoveOnAway {
@@ -570,7 +769,9 @@ import VolumeCore
             windowRelocator.clearSnapshots()
             windowMoveMessage = ""
         } else if !WindowRelocator.isTrusted {
-            windowMoveMessage = "请在系统设置 → 隐私与安全性 → 辅助功能中允许“小米电视音量”"
+            windowMoveMessage = preferences.accessibilityPromptSuppressed
+                ? "已开启窗口归位，但辅助功能未授权；已按你的选择不再弹窗索取"
+                : "请在系统设置 → 隐私与安全性 → 辅助功能中允许“小米电视音量”"
         } else {
             windowMoveMessage = WindowRelocator.isStageManagerEnabled
                 ? "已开启。检测到台前调度：仅在切源时搬窗，新窗口仍可能落在台前当前屏"
@@ -578,6 +779,65 @@ import VolumeCore
             applyWindowPolicy(for: sourceState, force: true)
         }
         menuMessage = windowMoveMessage
+        refreshPanel()
+    }
+
+    /// Ask for Accessibility when window move is enabled and not yet trusted.
+    @discardableResult
+    private func ensureAccessibilityPermission(promptIfNeeded: Bool) -> Bool {
+        if WindowRelocator.isTrusted {
+            preferences.accessibilityPromptSuppressed = false
+            return true
+        }
+        guard preferences.windowMoveOnAway else { return false }
+        guard promptIfNeeded, !preferences.accessibilityPromptSuppressed else { return false }
+        let trusted = WindowRelocator.requestTrust()
+        if trusted {
+            preferences.accessibilityPromptSuppressed = false
+            windowMoveMessage = WindowRelocator.isStageManagerEnabled
+                ? "辅助功能已授权。检测到台前调度：仅在切源时搬窗"
+                : "辅助功能已授权，窗口归位可用"
+            menuMessage = windowMoveMessage
+            applyWindowPolicy(for: sourceState, force: true)
+            refreshPanel()
+        }
+        return trusted
+    }
+
+    private func suppressAccessibilityPrompt() {
+        preferences.accessibilityPromptSuppressed = true
+        windowMoveMessage = "已停止索取辅助功能权限；需要时可在系统设置中手动开启，或重新开关窗口归位"
+        menuMessage = windowMoveMessage
+        refreshPanel()
+    }
+
+    private func scheduleLocalNetworkCheck(remindIfDenied: Bool) {
+        localNetworkProbeTask?.cancel()
+        localNetworkProbeTask = Task { [weak self] in
+            // Let the first TV discovery pass start; that can raise the undetermined system alert.
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let status = await LocalNetworkAccess.probe()
+            guard !Task.isCancelled else { return }
+            switch status {
+            case .allowed:
+                self.localNetworkDenied = false
+                self.preferences.localNetworkPromptSuppressed = false
+            case .denied:
+                self.localNetworkDenied = true
+                if remindIfDenied, !self.preferences.localNetworkPromptSuppressed {
+                    self.menuMessage = "局域网访问未授权：无法发现或连接电视。请在系统设置 → 隐私与安全性 → 本地网络中允许“小米电视音量”。系统不会再次弹窗，需手动开启。"
+                }
+            case .unknown:
+                break
+            }
+            self.refreshPanel()
+        }
+    }
+
+    private func suppressLocalNetworkPrompt() {
+        preferences.localNetworkPromptSuppressed = true
+        menuMessage = "已停止提醒局域网权限；可随时在系统设置 → 本地网络中开启"
         refreshPanel()
     }
 
@@ -655,14 +915,18 @@ import VolumeCore
 
     private func renameDevice() {
         panel.dismiss()
-        let alert = NSAlert(); alert.messageText = "自定义音频设备名称"
-        alert.informativeText = "留空使用原设备名 +（音量控制）。"
         let field = NSTextField(string: preferences.customDeviceName)
         field.frame = NSRect(x: 0, y: 0, width: 300, height: 26)
         field.setAccessibilityLabel("音频设备名称")
-        alert.accessoryView = field; alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field; NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
+        let response = runKeyAlert { alert in
+            alert.messageText = "自定义音频设备名称"
+            alert.informativeText = "留空使用原设备名 +（音量控制）。"
+            alert.accessoryView = field
+            alert.addButton(withTitle: "保存")
+            alert.addButton(withTitle: "取消")
+            alert.window.initialFirstResponder = field
+        }
+        if response == .alertFirstButtonReturn {
             do {
                 preferences.customDeviceName = try DeviceNaming.validatedCustomName(field.stringValue)
                 menuMessage = ""
@@ -752,7 +1016,6 @@ import VolumeCore
             refreshPanel()
             return
         }
-        let token = xhflowTokenOrEmpty()
         lastSceneBindSourceID = source
         sceneBusy = true
         sceneMessage = "正在写入…"
@@ -767,9 +1030,13 @@ import VolumeCore
                 self.refreshPanel()
             }
             do {
+                _ = try await self.ensureXHFlowConnected(host: host)
+                let token = self.xhflowTokenOrEmpty()
+                let companion = self.xhflowCompanionOrEmpty()
                 let update = try await XHFlowClient.setSceneBinding(
                     host: host,
                     token: token,
+                    companionToken: companion,
                     source: source,
                     preset: preset
                 )
@@ -777,11 +1044,12 @@ import VolumeCore
                 self.sceneBindings = SceneBindings.dictionary(from: update.bindings)
                 self.sceneMessage = update.message
                 self.menuMessage = ""
-                let status = try await XHFlowClient.status(host: host, token: token)
+                let status = try await XHFlowClient.status(host: host, token: token, companionToken: companion)
                 self.activeScene = status.scene
                 self.syncEnabledOnTV = status.enabled
             } catch {
                 guard !Task.isCancelled else { return }
+                self.handleXHFlowFailure(error)
                 self.sceneMessage = error.localizedDescription
                 self.menuMessage = error.localizedDescription
             }
@@ -794,14 +1062,17 @@ import VolumeCore
             activeScene = nil
             syncEnabledOnTV = false
             xhflowReachable = false
+            xhflowNeedsPairing = false
             if force { sceneMessage = "" }
             refreshPanel()
             return
         }
         guard force || panelOpen else { return }
-        let token = xhflowTokenOrEmpty()
         sceneTask?.cancel()
         sceneBusy = true
+        if preferences.xhflowCompanionToken == nil {
+            sceneMessage = "正在与电视自动配对…"
+        }
         refreshPanel()
         sceneTask = Task { [weak self] in
             guard let self else { return }
@@ -810,18 +1081,41 @@ import VolumeCore
                 self.refreshPanel()
             }
             do {
-                let status = try await XHFlowClient.status(host: host, token: token)
-                let snapshot = try await XHFlowClient.editor(host: host, token: token)
+                let status = try await self.ensureXHFlowConnected(host: host)
                 guard !Task.isCancelled else { return }
-                self.xhflowReachable = true
                 self.activeScene = status.scene
                 self.syncEnabledOnTV = status.enabled
-                self.sceneBindings = SceneBindings.dictionary(from: snapshot.bindings)
-                if force { self.sceneMessage = "" }
+                self.sourceInputs = status.inputs
+                if self.xhflowCompanionPaired || self.preferences.xhflowCompanionToken != nil {
+                    if force { self.sceneMessage = "已自动配对" }
+                } else if force {
+                    self.sceneMessage = ""
+                }
+                let token = self.xhflowTokenOrEmpty()
+                let companion = self.xhflowCompanionOrEmpty()
+                // Editor is optional: first-run TVs may answer status before a config exists.
+                do {
+                    let snapshot = try await XHFlowClient.editor(
+                        host: host,
+                        token: token,
+                        companionToken: companion
+                    )
+                    guard !Task.isCancelled else { return }
+                    self.sceneBindings = SceneBindings.dictionary(from: snapshot.bindings)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if XHFlowClient.isNeedsPairing(error) || XHFlowClient.isNeedsUpgrade(error) {
+                        self.handleXHFlowFailure(error)
+                    } else if force {
+                        self.sceneMessage = error.localizedDescription
+                    }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.xhflowReachable = false
-                if force { self.sceneMessage = error.localizedDescription }
+                self.handleXHFlowFailure(error)
+                if force || self.xhflowNeedsPairing {
+                    self.sceneMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -853,39 +1147,60 @@ import VolumeCore
                     guard var host = self.resolvedXHFlowHost() else {
                         throw VolumeError("请先选择电视，或手动指定 XH 光流 IP")
                     }
-                    let token = self.xhflowTokenOrEmpty()
                     let usingManual = self.preferences.xhflowManualHost != nil
-                    // When using the selected TV IP, keep rediscovering that television.
-                    if !usingManual {
-                        if verifiedHost != host || Date().timeIntervalSince(verificationTime) > 15 {
-                            let identity = defaults.string(forKey: "TVIdentity")
-                            let name = defaults.string(forKey: "TVName") ?? ""
-                            let probe = await TVDiscovery.probe(host: host, session: TVDiscovery.session())
-                            if let probe, TVDiscovery.matching([probe], identity: identity, previousHost: host, previousName: name) != nil {
-                                verifiedHost = host; verificationTime = Date()
-                            } else {
-                                if Date() >= nextDiscovery {
-                                    nextDiscovery = Date().addingTimeInterval(10)
-                                    let devices = await TVDiscovery.discover(preferredHost: host)
-                                    if let found = TVDiscovery.matching(devices, identity: identity, previousHost: host, previousName: name) {
-                                        host = found.host; defaults.set(host, forKey: "TVHost")
-                                        verifiedHost = host; verificationTime = Date()
-                                    } else { throw VolumeError("电视离线，等待重新连接") }
-                                } else { throw VolumeError("正在重新查找电视") }
+                    // Best-effort volume-port rediscovery for DHCP IP changes — never block XH 光流.
+                    if !usingManual,
+                       verifiedHost != host || Date().timeIntervalSince(verificationTime) > 15 {
+                        let identity = self.selectedTV?.identity ?? defaults.string(forKey: "TVIdentity")
+                        let name = self.selectedTV?.name
+                            ?? defaults.string(forKey: "TVName")
+                            ?? ""
+                        let probe = await TVDiscovery.probe(host: host, session: TVDiscovery.session())
+                        if let probe,
+                           TVDiscovery.matching([probe], identity: identity, previousHost: host, previousName: name) != nil
+                            || probe.host == host {
+                            verifiedHost = host
+                            verificationTime = Date()
+                            if defaults.string(forKey: "TVHost") == nil {
+                                defaults.set(probe.host, forKey: "TVHost")
+                                defaults.set(probe.name, forKey: "TVName")
+                                defaults.set(probe.identity, forKey: "TVIdentity")
+                            }
+                        } else if Date() >= nextDiscovery {
+                            nextDiscovery = Date().addingTimeInterval(10)
+                            let devices = await TVDiscovery.discover(preferredHost: host)
+                            if let found = TVDiscovery.matching(
+                                devices,
+                                identity: identity,
+                                previousHost: host,
+                                previousName: name
+                            ) ?? devices.first(where: { $0.host == host }) {
+                                host = found.host
+                                defaults.set(host, forKey: "TVHost")
+                                defaults.set(found.name, forKey: "TVName")
+                                defaults.set(found.identity, forKey: "TVIdentity")
+                                if var selected = self.selectedTV, selected.host != found.host {
+                                    selected = found
+                                    self.selectedTV = selected
+                                } else if self.selectedTV == nil {
+                                    self.selectedTV = found
+                                }
+                                verifiedHost = host
+                                verificationTime = Date()
                             }
                         }
                     }
-                    let reading = try await XHFlowClient.status(host: host, token: token)
+                    let reading = try await self.ensureXHFlowConnected(host: host)
                     guard !Task.isCancelled else { break }
-                    self.xhflowReachable = true
                     stable.observe(reading.current); self.sourceState = stable.value; self.sourceObservedAt = Date()
                     self.sourceInputs = reading.inputs
                     self.activeScene = reading.scene
                     self.syncEnabledOnTV = reading.enabled
                     let via = usingManual ? "手动 IP \(host)" : "电视 IP \(host)"
+                    let pairedNote = self.preferences.xhflowCompanionToken != nil ? " · 已自动配对" : ""
                     self.sourceMessage = stable.value.map {
                         let scene = reading.scene.map { " · \($0.label)" } ?? ""
-                        return "电视当前：\($0.label)\(scene) · XH 光流（\(via)）"
+                        return "电视当前：\($0.label)\(scene) · XH 光流（\(via)）\(pairedNote)"
                     } ?? "电视正在切换信号源…"
                     if let confirmed = stable.value {
                         self.applyWindowPolicy(for: confirmed)
@@ -893,9 +1208,10 @@ import VolumeCore
                     if self.panelOpen { self.refreshPanel() }
                 } catch {
                     guard !Task.isCancelled else { break }
-                    self.xhflowReachable = false
-                    stable.observe(nil); self.sourceState = nil
-                    self.sourceMessage = error.localizedDescription
+                    self.handleXHFlowFailure(error)
+                    if !self.xhflowNeedsPairing {
+                        stable.observe(nil); self.sourceState = nil
+                    }
                     if self.panelOpen { self.refreshPanel() }
                 }
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }

@@ -48,8 +48,8 @@ struct ControlPanelView: View {
                         symbol: "sparkles",
                         isOpen: $expandScenes,
                         tip: model.xhflowPaired
-                            ? "灯光场景按信号源绑定。需在电视安装并运行 XH 光流（XHFlow），保持配置后台可用；本机默认用所选电视 IP 自动连接。未使用时可折叠本段。"
-                            : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；连不上时可手动指定 IP。未使用时可折叠本段。",
+                            ? "灯光场景按信号源绑定。需电视安装 XH 光流 0.6.3+；同网自动配对，无需输入 token。未使用时可折叠本段。"
+                            : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；若电视要求配对，粘贴二维码链接即可。未使用时可折叠本段。",
                         chromeOnHover: true
                     ) {
                         sceneSectionBody
@@ -95,7 +95,8 @@ struct ControlPanelView: View {
         .background(Color.clear)
         .onAppear {
             expandDevices = !model.isSessionReady
-            expandSource = !model.xhflowPaired
+            expandSource = !model.xhflowPaired || model.xhflowNeedsPairing
+            expandScenes = expandScenes || model.xhflowNeedsPairing
             draftVolume = model.volumeScalar
         }
         .onChange(of: model.isSessionReady) { ready in
@@ -253,6 +254,22 @@ struct ControlPanelView: View {
                 menuAction("重新搜索电视", symbol: "arrow.clockwise", enabled: !model.searching && !model.activating) {
                     actions.searchTVs()
                 }
+                if model.localNetworkDenied {
+                    noteRow(
+                        "局域网访问未授权，自动发现与电视通信会被系统拦截。",
+                        symbol: "network.slash"
+                    )
+                    menuAction("打开本地网络设置…", symbol: "gear") {
+                        actions.openLocalNetworkSettings()
+                    }
+                    if model.localNetworkPromptSuppressed {
+                        noteRow("已按你的选择暂停局域网权限提醒。", symbol: "bell.slash")
+                    } else {
+                        menuAction("暂不授权，不再提示", symbol: "bell.slash") {
+                            actions.suppressLocalNetworkPrompt()
+                        }
+                    }
+                }
 
                 sectionLabel("输出设备", symbol: "hifispeaker")
                 if model.outputs.isEmpty {
@@ -277,7 +294,7 @@ struct ControlPanelView: View {
                 Image(systemName: model.activating ? "hourglass" : "bolt.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: Metrics.icon)
-                Text(model.activating ? "正在启用…" : "启用所选电视和设备")
+                Text(model.activating ? "正在启用…" : "重试启用电视和设备")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
             }
@@ -316,11 +333,21 @@ struct ControlPanelView: View {
         }
 
         if !model.xhflowPaired {
-            noteRow(
-                model.xhflowHost.map { "正在连接 \($0)…" } ?? "请先选择电视",
-                symbol: "cable.connector"
-            )
-            menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
+            if model.xhflowAutoPairing {
+                noteRow("正在与电视自动配对…", symbol: "antenna.radiowaves.left.and.right")
+            } else if model.xhflowNeedsPairing {
+                noteRow(
+                    "请升级电视端 XH 光流（0.6.3+）以自动配对；也可复制二维码作兜底。",
+                    symbol: "arrow.up.circle"
+                )
+                menuAction("二维码兜底配对…", symbol: "doc.on.clipboard") { actions.pairXHFlow() }
+            } else {
+                noteRow(
+                    model.xhflowHost.map { "正在连接 \($0)…" } ?? "请先选择电视",
+                    symbol: "cable.connector"
+                )
+            }
+            menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.enterXHFlowHost() }
             if model.xhflowHost != nil {
                 menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
             }
@@ -625,11 +652,17 @@ struct ControlPanelView: View {
 
     private var sourceSectionTip: String {
         var lines = [
-            "读取与切换依赖电视端 XH 光流；默认自动使用所选电视的局域网 IP，无需配对码。"
+            "读取与切换依赖电视端 XH 光流；默认使用所选电视局域网 IP，同网会自动配对。请保持电视上配置后台开启。"
         ]
         if let host = model.xhflowHost {
             let mode = model.xhflowManualHost == nil ? "自动" : "手动"
-            lines.append("当前地址（\(mode)）：\(host)")
+            let auth: String = {
+                if model.xhflowCompanionPaired || model.xhflowHasCompanionToken { return "已自动配对" }
+                if model.xhflowHasToken { return "二维码配对" }
+                if model.xhflowPaired { return "已连接" }
+                return "未连接"
+            }()
+            lines.append("当前地址（\(mode)·\(auth)）：\(host)")
         }
         let message = model.sourceMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         if !message.isEmpty {
@@ -653,16 +686,33 @@ struct ControlPanelView: View {
     @ViewBuilder
     private var sourceBody: some View {
         if let host = model.xhflowHost {
+            let mode = model.xhflowManualHost == nil ? "（自动）" : "（手动）"
+            let credential: String = {
+                if model.xhflowCompanionPaired || model.xhflowHasCompanionToken { return " · 已自动配对" }
+                if model.xhflowHasToken { return " · 二维码配对" }
+                return ""
+            }()
             noteRow(
                 model.xhflowPaired
-                    ? "已连接 \(host)" + (model.xhflowManualHost == nil ? "（自动）" : "（手动）")
-                    : "尝试 \(host)" + (model.xhflowManualHost == nil ? "（自动）" : "（手动）"),
-                symbol: model.xhflowPaired ? "checkmark.circle" : "antenna.radiowaves.left.and.right"
+                    ? "已连接 \(host)\(mode)\(credential)"
+                    : model.xhflowAutoPairing
+                        ? "正在与电视自动配对…"
+                        : model.xhflowNeedsPairing
+                            ? "请升级电视端后连接 \(host)"
+                            : "尝试 \(host)\(mode)",
+                symbol: model.xhflowPaired
+                    ? "checkmark.circle"
+                    : (model.xhflowNeedsPairing ? "arrow.up.circle" : "antenna.radiowaves.left.and.right")
             )
         } else {
-            noteRow("选择电视后自动发现 XH 光流", symbol: "antenna.radiowaves.left.and.right")
+            noteRow("选择电视后自动连接并配对 XH 光流", symbol: "antenna.radiowaves.left.and.right")
         }
-        menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.pairXHFlow() }
+        if model.xhflowNeedsPairing {
+            menuAction("二维码兜底配对…", symbol: "doc.on.clipboard") { actions.pairXHFlow() }
+        } else if model.xhflowHasToken || model.xhflowHasCompanionToken {
+            menuAction("清除配对凭证", symbol: "trash") { actions.clearXHFlowToken() }
+        }
+        menuAction("手动指定 XH 光流 IP…", symbol: "network") { actions.enterXHFlowHost() }
         if model.xhflowManualHost != nil {
             menuAction("恢复自动发现", symbol: "arrow.uturn.backward") { actions.clearXHFlow() }
         }
@@ -766,6 +816,13 @@ struct ControlPanelView: View {
         }
         if model.windowMoveOnAway && !model.windowMoveTrusted {
             menuAction("打开辅助功能设置…", symbol: "hand.raised") { actions.openAccessibility() }
+            if model.accessibilityPromptSuppressed {
+                noteRow("已按你的选择暂停索取辅助功能权限；可在系统设置中手动开启。", symbol: "bell.slash")
+            } else {
+                menuAction("暂不授权，不再提示", symbol: "bell.slash") {
+                    actions.suppressAccessibilityPrompt()
+                }
+            }
         }
     }
 

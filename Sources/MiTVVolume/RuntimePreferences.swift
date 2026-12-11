@@ -55,7 +55,7 @@ import VolumeCore
         get { defaults.string(forKey: "FallbackOutputUID") }
         set { defaults.set(newValue, forKey: "FallbackOutputUID") }
     }
-    /// Optional legacy QR token. Same-LAN auto-connect no longer requires it.
+    /// Optional legacy QR token. Companion auto-pair is preferred; QR is fallback only.
     var xhflowToken: String? {
         get {
             let value = defaults.string(forKey: "XHFlowToken")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,6 +66,31 @@ import VolumeCore
             let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let trimmed, !trimmed.isEmpty { defaults.set(trimmed, forKey: "XHFlowToken") }
             else { defaults.removeObject(forKey: "XHFlowToken") }
+        }
+    }
+    /// Stable Mac-side companion client id (UUID). Created once and reused for pair/rotate.
+    var xhflowCompanionClientId: String {
+        if let existing = defaults.string(forKey: "XHFlowCompanionClientId")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            return existing.lowercased()
+        }
+        let id = UUID().uuidString.lowercased()
+        defaults.set(id, forKey: "XHFlowCompanionClientId")
+        return id
+    }
+    /// Persistent companion token from `POST /api/companion/pair`.
+    var xhflowCompanionToken: String? {
+        get {
+            let value = defaults.string(forKey: "XHFlowCompanionToken")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let value, !value.isEmpty else { return nil }
+            return value.lowercased()
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let trimmed, !trimmed.isEmpty { defaults.set(trimmed, forKey: "XHFlowCompanionToken") }
+            else { defaults.removeObject(forKey: "XHFlowCompanionToken") }
         }
     }
     /// Manual XH 光流 host override. nil → use the selected television IP.
@@ -109,6 +134,21 @@ import VolumeCore
     var windowRestoreOnReturn: Bool {
         get { defaults.bool(forKey: "WindowRestoreOnReturn") }
         set { defaults.set(newValue, forKey: "WindowRestoreOnReturn") }
+    }
+    /// User declined Accessibility and asked not to be prompted again until they re-enable window move.
+    var accessibilityPromptSuppressed: Bool {
+        get { defaults.bool(forKey: "AccessibilityPromptSuppressed") }
+        set { defaults.set(newValue, forKey: "AccessibilityPromptSuppressed") }
+    }
+    /// User asked not to keep reminding about denied Local Network access.
+    var localNetworkPromptSuppressed: Bool {
+        get { defaults.bool(forKey: "LocalNetworkPromptSuppressed") }
+        set { defaults.set(newValue, forKey: "LocalNetworkPromptSuppressed") }
+    }
+    /// Skip auto-presenting the XH 光流 pairing sheet on 401 until the user asks again.
+    var xhflowPairingPromptSuppressed: Bool {
+        get { defaults.bool(forKey: "XHFlowPairingPromptSuppressed") }
+        set { defaults.set(newValue, forKey: "XHFlowPairingPromptSuppressed") }
     }
     var volumeQuietInterval: TimeInterval {
         get { defaults.double(forKey: "VolumeQuietInterval") }

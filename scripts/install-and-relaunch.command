@@ -2,7 +2,7 @@
 # Install the release zip (or matching dist app) into /Applications and relaunch.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-ZIP="$root/dist/MiTV-Volume-0.10.0.zip"
+ZIP="$root/dist/MiTV-Volume-0.10.1.zip"
 APP_SRC="$root/dist/小米电视音量.app"
 DST="/Applications/小米电视音量.app"
 APPEX_REL="Contents/PlugIns/MiTVVolumeWidget.appex"

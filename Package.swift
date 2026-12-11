@@ -20,7 +20,8 @@ let package = Package(
             dependencies: ["VolumeCore"],
             linkerSettings: [
                 .linkedFramework("WidgetKit"),
-                .linkedFramework("AppIntents")
+                .linkedFramework("AppIntents"),
+                .linkedFramework("Network")
             ]
         ),
         .testTarget(name: "VolumeCoreTests", dependencies: ["VolumeCore"])

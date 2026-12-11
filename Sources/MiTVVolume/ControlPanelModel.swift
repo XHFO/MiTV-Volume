@@ -38,11 +38,23 @@ import VolumeCore
     @Published var fallbackOutputUID: String?
     /// True when XH 光流 answers on the resolved host (selected TV IP or manual override).
     @Published var xhflowPaired = false
+    /// Auto companion pair in flight.
+    @Published var xhflowAutoPairing = false
+    /// Companion credential already issued and persisted.
+    @Published var xhflowCompanionPaired = false
+    /// Pair/upgrade still required after auto-pair failed — clipboard QR is fallback.
+    @Published var xhflowNeedsPairing = false
     @Published var xhflowHost: String?
     @Published var xhflowManualHost: String?
+    @Published var xhflowHasToken = false
+    @Published var xhflowHasCompanionToken = false
     @Published var windowMoveOnAway = false
     @Published var windowRestoreOnReturn = true
     @Published var windowMoveTrusted = false
+    @Published var accessibilityPromptSuppressed = false
+    /// True after Local Network privacy probe reports PolicyDenied.
+    @Published var localNetworkDenied = false
+    @Published var localNetworkPromptSuppressed = false
     @Published var stageManagerEnabled = false
     @Published var windowDisplays: [DisplayChoice] = []
     @Published var windowTargetDisplayID: UInt32?

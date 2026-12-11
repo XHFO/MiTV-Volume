@@ -363,7 +363,9 @@ struct ControlPanelActions {
     var enableSelection: () -> Void = {}
     var selectDelay: (TimeInterval) -> Void = { _ in }
     var pairXHFlow: () -> Void = {}
+    var enterXHFlowHost: () -> Void = {}
     var clearXHFlow: () -> Void = {}
+    var clearXHFlowToken: () -> Void = {}
     var reconnectXHFlow: () -> Void = {}
     var toggleSourceSwitch: () -> Void = {}
     var selectComputerInput: (String) -> Void = { _ in }
@@ -372,6 +374,9 @@ struct ControlPanelActions {
     var toggleWindowRestore: () -> Void = {}
     var selectWindowDisplay: (UInt32) -> Void = { _ in }
     var openAccessibility: () -> Void = {}
+    var suppressAccessibilityPrompt: () -> Void = {}
+    var openLocalNetworkSettings: () -> Void = {}
+    var suppressLocalNetworkPrompt: () -> Void = {}
     var renameDevice: () -> Void = {}
     var resetDeviceName: () -> Void = {}
     var selectIcon: (DeviceIconStyle) -> Void = { _ in }
