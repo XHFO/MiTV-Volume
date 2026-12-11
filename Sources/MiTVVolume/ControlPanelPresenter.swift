@@ -358,6 +358,7 @@ import VolumeCore
 struct ControlPanelActions {
     var selectTV: (DiscoveredTV) -> Void = { _ in }
     var searchTVs: () -> Void = {}
+    var enterTVHost: () -> Void = {}
     var selectOutput: (String) -> Void = { _ in }
     var enableSelection: () -> Void = {}
     var selectDelay: (TimeInterval) -> Void = { _ in }

@@ -247,6 +247,9 @@ struct ControlPanelView: View {
                 if let selected = model.selectedTV, !model.televisions.contains(selected) {
                     menuRow(title: selected.name, subtitle: selected.host, symbol: "tv.fill", selected: true, muted: true) {}
                 }
+                menuAction("手动填写电视 IP…", symbol: "network", enabled: !model.searching && !model.activating) {
+                    actions.enterTVHost()
+                }
                 menuAction("重新搜索电视", symbol: "arrow.clockwise", enabled: !model.searching && !model.activating) {
                     actions.searchTVs()
                 }

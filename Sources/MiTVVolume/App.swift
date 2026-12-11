@@ -129,6 +129,7 @@ import VolumeCore
         ControlPanelActions(
             selectTV: { [weak self] tv in self?.selectTV(tv) },
             searchTVs: { [weak self] in self?.search() },
+            enterTVHost: { [weak self] in self?.setManualTVHost() },
             selectOutput: { [weak self] uid in self?.selectOutput(uid) },
             enableSelection: { [weak self] in self?.save() },
             selectDelay: { [weak self] delay in
@@ -450,6 +451,54 @@ import VolumeCore
             refreshScenes(force: true)
         }
         refreshPanel()
+    }
+
+    private func setManualTVHost() {
+        panel.dismiss()
+        let alert = NSAlert()
+        alert.messageText = "手动填写电视 IP"
+        alert.informativeText = "自动搜索找不到电视，或电视不在本机 /24 网段时，可直接填写局域网 IPv4。保存前会探测该地址的音量接口。"
+        let field = NSTextField(string: selectedTV?.host ?? UserDefaults.standard.string(forKey: "TVHost") ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 26)
+        field.placeholderString = "例如 192.168.1.80"
+        field.setAccessibilityLabel("电视 IP")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "连接")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let host: String
+        do {
+            host = try XHFlowClient.validatedHost(field.stringValue)
+        } catch {
+            menuMessage = error.localizedDescription
+            refreshPanel()
+            return
+        }
+        searching = true
+        menuMessage = "正在连接 \(host)…"
+        refreshPanel()
+        discovery?.cancel()
+        discovery = Task { [weak self] in
+            guard let self else { return }
+            let live = await TVDiscovery.probe(host: host, session: TVDiscovery.session())
+            guard !Task.isCancelled else { return }
+            self.searching = false
+            if let live {
+                if !self.televisions.contains(where: { $0.host == live.host }) {
+                    self.televisions.insert(live, at: 0)
+                } else if let index = self.televisions.firstIndex(where: { $0.host == live.host }) {
+                    self.televisions[index] = live
+                }
+                self.selectTV(live)
+                self.menuMessage = "已选择 \(live.label)，点“启用所选电视和设备”应用"
+                self.refreshPanel()
+            } else {
+                self.menuMessage = "无法连接 \(host)：请确认电视开机、同一局域网，且 6095 端口可达"
+                self.refreshPanel()
+            }
+        }
     }
 
     private func selectOutput(_ uid: String) {
