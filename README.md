@@ -4,7 +4,7 @@
 
 [下载安装包](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-**当前版本：0.10.1（预发布）。** 支持 macOS 14 及以上（Liquid Glass 面板与桌面「流光溢彩」小组件需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
+**当前版本：0.11.0（本地测试版）。** 支持 macOS 14 及以上（Liquid Glass 面板与桌面「流光溢彩」小组件需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
 
 可与电视端 [XH 光流 · XHFlow](https://github.com/XHFO/XHFlow) 配合：在 Mac 上同步电视音量，并读取电视信号源、按输入绑定灯光场景预设；电视需安装并运行 XH 光流且配置后台可用。
 
@@ -69,7 +69,7 @@
 - 现有 Proxy Audio Device 可以保留；本应用使用独立 UID。不要让两个代理互相选择为输出。
 - 未做物理遥控器、长期稳定性、整机重启、所有电视固件及 Intel 真机的完整验收。
 
-本项目不提供电视输入源遥控、开关机、方向键或亮度控制。
+在「电视信号源 → 切换电视输入」点选 HDMI 1、HDMI 2、DP 或 USB-C。需要 XH 光流 0.6.4 及支持的系统播放器。Mac 只发送一次切换请求，等待电视两次确认。若 8 秒内未确认，请检查电视画面。「Mac 连接的接口」用于音频和窗口联动，切换画面不会改写它。
 
 ## 构建与测试
 
@@ -82,7 +82,7 @@ swift test --disable-sandbox
 ./scripts/build.sh
 ```
 
-默认生成 `dist/MiTV-Volume-0.10.1.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
+默认生成 `dist/MiTV-Volume-0.11.0.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
 
 目录：
 

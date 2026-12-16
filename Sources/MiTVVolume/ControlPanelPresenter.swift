@@ -368,6 +368,7 @@ struct ControlPanelActions {
     var clearXHFlowToken: () -> Void = {}
     var reconnectXHFlow: () -> Void = {}
     var toggleSourceSwitch: () -> Void = {}
+    var switchTVInput: (String) -> Void = { _ in }
     var selectComputerInput: (String) -> Void = { _ in }
     var selectFallback: (String?) -> Void = { _ in }
     var toggleWindowMove: () -> Void = {}

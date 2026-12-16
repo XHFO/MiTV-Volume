@@ -30,6 +30,9 @@ import VolumeCore
     @Published var selectedOutputUID: String?
     @Published var quietInterval: TimeInterval = 0.5
     @Published var sourceMessage = "信号源由电视端 XH 光流提供…"
+    @Published var switchableInputs: [TVInputState] = []
+    @Published var switchingInput = false
+    @Published var inputFeedback = ""
     @Published var sourceInputs: [TVInputState] = []
     @Published var sourceCustomNames: [String: String] = [:]
     @Published var sourceCustomIcons: [String: String] = [:]

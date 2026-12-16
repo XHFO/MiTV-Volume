@@ -37,3 +37,42 @@ final class XHFlowClientTests: XCTestCase {
         XCTAssertEqual(XHFlowClient.companionProtocol, 1)
     }
 }
+
+extension XHFlowClientTests {
+    func testInputRequiresConfirmedReadback() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockHTTP.self]
+        var calls = [String]()
+        var ids = ["30", "24", "30", "24", "24"]
+        MockHTTP.handler = { url in
+            calls.append(url.path)
+            XCTAssertEqual(url.port, 8768)
+            if url.path == "/api/input" { return (200, #"{"accepted":true,"id":"24"}"#) }
+            let id = ids.removeFirst()
+            return (200, """
+            {"supportsInputSwitch":true,"inputSource":{"known":true,"id":"\(id)"},
+            "inputsSupported":[{"id":"24","label":"HDMI 2"},{"id":"30","label":"USB-C"}]}
+            """)
+        }
+        defer { MockHTTP.handler = nil }
+        try await XHFlowClient.switchInput(host: "192.0.2.1", token: "", companionToken: String(repeating: "a", count: 64),
+            id: "24", session: URLSession(configuration: config))
+        XCTAssertEqual(calls.filter { $0 == "/api/input" }.count, 1)
+        XCTAssertTrue(ids.isEmpty)
+    }
+
+    func testOlderServerCannotReceiveInputCommands() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockHTTP.self]
+        MockHTTP.handler = { url in
+            XCTAssertEqual(url.path, "/api/status")
+            return (200, #"{"inputSource":{"known":true,"id":"30"},"inputsSupported":[{"id":"24","label":"HDMI 2"}]}"#)
+        }
+        defer { MockHTTP.handler = nil }
+        do {
+            try await XHFlowClient.switchInput(host: "192.0.2.1", token: "", companionToken: "",
+                id: "24", session: URLSession(configuration: config))
+            XCTFail("Missing capability")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("未提供")) }
+    }
+}

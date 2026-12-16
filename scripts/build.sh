@@ -37,8 +37,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>小米电视音量</string>
 <key>CFBundleDisplayName</key><string>小米电视音量</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.10.1</string>
-<key>CFBundleVersion</key><string>40</string>
+<key>CFBundleShortVersionString</key><string>0.11.0</string>
+<key>CFBundleVersion</key><string>41</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -144,5 +144,5 @@ fi
 rm -rf "$dist/小米电视音量.app" "$dist/MiTV Volume.app"
 ditto --norsrc --noextattr "$app" "$dist/小米电视音量.app"
 # The only downloadable item is one self-contained application. No separate installer.
-ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.10.1.zip"
-printf 'Built: %s\n' "$dist/MiTV-Volume-0.10.1.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.11.0.zip"
+printf 'Built: %s\n' "$dist/MiTV-Volume-0.11.0.zip"

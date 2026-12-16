@@ -155,6 +155,8 @@ public enum XHFlowClient {
             scene: scene,
             enabled: enabled,
             savedConfigFingerprint: (fingerprint?.isEmpty == false) ? fingerprint : nil,
+            switchableInputs: (root["supportsInputSwitch"] as? Bool == true)
+                ? reading.inputs.filter { ["23", "24", "29", "30"].contains($0.identifier) } : [],
             supportsCompanionPair: root["supportsCompanionPair"] as? Bool ?? false
         )
     }
@@ -379,6 +381,35 @@ public enum XHFlowClient {
         )
     }
 
+    /// Dispatch once. The player can ignore a background launch even after HTTP acceptance.
+    public static func switchInput(host: String, token: String, companionToken: String, id: String,
+                                   session: URLSession = session()) async throws {
+        let live = try await status(host: host, token: token, companionToken: companionToken, session: session)
+        guard live.switchableInputs.contains(where: { $0.identifier == id }) else {
+            throw VolumeError("电视未提供此输入的切换能力")
+        }
+        guard live.current.identifier != id else { return }
+        try Task.checkCancellation()
+        let reply = try await jsonObject(host: host, token: token, companionToken: companionToken,
+            path: "/api/input", method: "POST", body: JSONEncoder().encode(["id": id]),
+            headers: ["Content-Type": "application/json"], session: session)
+        guard reply["accepted"] as? Bool == true, reply["id"] as? String == id else {
+            throw VolumeError("电视未接受切换请求")
+        }
+        var matched = false
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let root = try await jsonObject(host: host, token: token, companionToken: companionToken,
+                path: "/api/status", method: "GET", session: session)
+            let source = root["inputSource"] as? [String: Any]
+            let confirmed = source?["known"] as? Bool == true && source?["id"] as? String == id
+            if matched && confirmed { return }
+            matched = confirmed
+        }
+        throw VolumeError("未确认切换，请检查电视画面和后台启动权限")
+    }
+
     private static func jsonObject(
         host: String,
         token: String,
@@ -454,6 +485,7 @@ public struct XHFlowStatus: Sendable, Equatable {
     public let scene: ScenePreset?
     public let enabled: Bool
     public let savedConfigFingerprint: String?
+    public let switchableInputs: [TVInputState]
     public let supportsCompanionPair: Bool
 
     public init(
@@ -462,6 +494,7 @@ public struct XHFlowStatus: Sendable, Equatable {
         scene: ScenePreset?,
         enabled: Bool,
         savedConfigFingerprint: String?,
+        switchableInputs: [TVInputState] = [],
         supportsCompanionPair: Bool = false
     ) {
         self.current = current
@@ -469,6 +502,7 @@ public struct XHFlowStatus: Sendable, Equatable {
         self.scene = scene
         self.enabled = enabled
         self.savedConfigFingerprint = savedConfigFingerprint
+        self.switchableInputs = switchableInputs
         self.supportsCompanionPair = supportsCompanionPair
     }
 }

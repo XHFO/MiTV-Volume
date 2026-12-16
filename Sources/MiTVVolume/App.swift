@@ -164,6 +164,7 @@ import VolumeCore
                 self?.preferences.sourceSwitchEnabled.toggle()
                 self?.refreshPanel()
             },
+            switchTVInput: { [weak self] id in self?.switchTVInput(id) },
             selectComputerInput: { [weak self] id in
                 self?.preferences.computerInputID = id
                 self?.refreshPanel()
@@ -1124,7 +1125,39 @@ import VolumeCore
         activating ? .terminateCancel : .terminateNow
     }
 
+    private var inputTask: Task<Void, Never>?
+    private var switchHost: String?
+
+    private func switchTVInput(_ id: String) {
+        guard !panelModel.switchingInput, let host = resolvedXHFlowHost(), host == switchHost,
+              let input = panelModel.switchableInputs.first(where: { $0.identifier == id }) else { return }
+        panelModel.switchingInput = true
+        panelModel.inputFeedback = "正在切换到 " + panelModel.displayName(for: input)
+        inputTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.panelModel.switchingInput = false } }
+            do {
+                try await XHFlowClient.switchInput(host: host, token: self.xhflowTokenOrEmpty(),
+                    companionToken: self.xhflowCompanionOrEmpty(), id: id)
+                guard !Task.isCancelled else { return }
+                self.panelModel.inputFeedback = ""
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.panelModel.inputFeedback = error.localizedDescription
+            }
+        }
+    }
+
+    private func resetInputControl() {
+        inputTask?.cancel()
+        switchHost = nil
+        panelModel.switchingInput = false
+        panelModel.inputFeedback = ""
+        panelModel.switchableInputs = []
+    }
+
     private func startSourceMonitor() {
+        resetInputControl()
         let previous = sourceWorker; previous?.cancel(); sourceState = nil
         sourceWorker = Task { [weak self] in
             await previous?.value
@@ -1193,6 +1226,11 @@ import VolumeCore
                     let reading = try await self.ensureXHFlowConnected(host: host)
                     guard !Task.isCancelled else { break }
                     stable.observe(reading.current); self.sourceState = stable.value; self.sourceObservedAt = Date()
+                    if self.switchHost != host {
+                        self.resetInputControl()
+                        self.switchHost = host
+                    }
+                    self.panelModel.switchableInputs = reading.switchableInputs
                     self.sourceInputs = reading.inputs
                     self.activeScene = reading.scene
                     self.syncEnabledOnTV = reading.enabled

@@ -719,13 +719,32 @@ struct ControlPanelView: View {
         if model.xhflowHost != nil {
             menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
         }
+        if model.xhflowPaired {
+            sectionLabel("切换电视输入", symbol: "tv")
+            if model.switchableInputs.isEmpty {
+                noteRow("需 XH 光流 0.6.4 及支持切换的电视", symbol: "info.circle")
+            } else {
+                ForEach(model.switchableInputs, id: \.identifier) { input in
+                    menuRow(title: model.displayName(for: input), symbol: model.displaySymbol(for: input),
+                            symbolColor: sourceTint(input.identifier),
+                            selected: input.identifier == model.activeSourceID,
+                            muted: input.identifier == model.activeSourceID,
+                            enabled: !model.switchingInput && input.identifier != model.activeSourceID) {
+                        actions.switchTVInput(input.identifier)
+                    }
+                }
+            }
+            if !model.inputFeedback.isEmpty {
+                noteRow(model.inputFeedback, symbol: model.switchingInput ? "hourglass" : "info.circle")
+            }
+        }
         toggleRow("切走时自动切换音频", "speaker.badge.ellipsis",
                   model.sourceSwitchEnabled,
                   enabled: model.xhflowPaired && model.computerInputID != nil) {
             actions.toggleSourceSwitch()
         }
 
-        sectionLabel("电脑输入", symbol: "desktopcomputer")
+        sectionLabel("Mac 连接的接口", symbol: "desktopcomputer")
         if model.sourceInputs.isEmpty {
             noteRow(model.xhflowPaired ? "等待输入列表…" : "等待 XH 光流连接…", symbol: "cable.connector")
         } else {
