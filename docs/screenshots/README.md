@@ -1,6 +1,18 @@
 # 软件截图
 
-## 0.9.0 控制面板
+## 0.12.1 信号源与灯光
+
+使用独立 macOS 窗口加载应用的 SwiftUI 卡片，按窗口编号截取。示例状态为 HDMI 2 正在显示，DP 连接本机，游戏场景已选中。保留卡片范围，未截入桌面或用户窗口。小组件实际背景随系统外观而变化。
+
+| 卡片 | 浅色 | 深色 |
+|---|---|---|
+| 菜单栏 · 信号源 | [查看](0.12.1/panel-light.png) | [查看](0.12.1/panel-dark.png) |
+| 信号源切换 · 中号 | [查看](0.12.1/input-medium-light.png) | [查看](0.12.1/input-medium-dark.png) |
+| 信号源切换 · 小号 | [查看](0.12.1/input-small-light.png) | [查看](0.12.1/input-small-dark.png) |
+| 流光溢彩 · 中号 | [查看](0.12.1/scene-medium-light.png) | [查看](0.12.1/scene-medium-dark.png) |
+| 流光溢彩 · 小号 | [查看](0.12.1/scene-small-light.png) | [查看](0.12.1/scene-small-dark.png) |
+
+## 历史 · 0.9.0 控制面板
 
 - 文件：`panel-v0.9.0-light.png`、`panel-v0.9.0-dark.png`、`panel-duo-v0.9.0.png`
 - 内容：菜单栏玻璃面板（音量同步、电视输出、流光溢彩场景、分区入口）；浅色 / 深色各一张。

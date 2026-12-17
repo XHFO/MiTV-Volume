@@ -10,14 +10,19 @@ enum WidgetBridge {
         static let shared = DarwinObserverToken()
     }
 
+    private static var lastSnapshot: WidgetSnapshot?
+
     static func publish(from model: ControlPanelModel) {
         guard #available(macOS 26.0, *) else { return }
         let sources = model.sourceInputs.map { input in
-            WidgetSnapshot.Source(
+            var source = WidgetSnapshot.Source(
                 id: input.identifier,
                 name: model.displayName(for: input),
                 presetRaw: model.preset(for: input.identifier)?.rawValue
             )
+            source.symbol = model.displaySymbol(for: input)
+            source.switchable = model.switchableInputs.contains { $0.id == input.id }
+            return source
         }
         let message: String
         if !model.xhflowPaired {
@@ -35,7 +40,7 @@ enum WidgetBridge {
             guard let id = model.activeSourceID else { return nil }
             return sources.first(where: { $0.id == id })?.name
         }()
-        let snapshot = WidgetSnapshot(
+        var snapshot = WidgetSnapshot(
             xhflowPaired: model.xhflowPaired,
             activeSourceID: model.activeSourceID,
             activeSourceName: activeName,
@@ -45,7 +50,17 @@ enum WidgetBridge {
             statusMessage: message,
             updatedAt: Date()
         )
+        snapshot.computerInputID = model.computerInputID
+        snapshot.inputHost = model.xhflowHost
+        snapshot.inputFeedback = model.inputFeedback
+        if let lastSnapshot {
+            snapshot.updatedAt = lastSnapshot.updatedAt
+            if snapshot == lastSnapshot { return }
+            snapshot.updatedAt = Date()
+        }
+        lastSnapshot = snapshot
         snapshot.save()
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetInputRequest.kind)
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetAppGroup.widgetKind)
     }
 

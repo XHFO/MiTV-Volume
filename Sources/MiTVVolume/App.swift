@@ -335,7 +335,14 @@ import VolumeCore
         }
         WidgetBridge.installPendingBindObserver { [weak self] in
             self?.drainPendingSceneBind()
+            self?.drainWidgetInput()
         }
+    }
+
+    private func drainWidgetInput() {
+        guard let host = switchHost, host == resolvedXHFlowHost(), xhflowReachable,
+              let request = WidgetInputRequest.take(), request.matches(host) else { return }
+        switchTVInput(request.id)
     }
 
     /// LSUIElement hosts often miss `application(_:open:)` unless Apple Events are wired.
@@ -1135,7 +1142,7 @@ import VolumeCore
         panelModel.inputFeedback = "正在切换到 " + panelModel.displayName(for: input)
         inputTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            defer { if !Task.isCancelled { self.panelModel.switchingInput = false } }
+            defer { if !Task.isCancelled { self.panelModel.switchingInput = false; self.refreshPanel() } }
             do {
                 try await XHFlowClient.switchInput(host: host, token: self.xhflowTokenOrEmpty(),
                     companionToken: self.xhflowCompanionOrEmpty(), id: id)
@@ -1230,6 +1237,7 @@ import VolumeCore
                         self.resetInputControl()
                         self.switchHost = host
                     }
+                    let capabilitiesChanged = self.panelModel.switchableInputs != reading.switchableInputs
                     self.panelModel.switchableInputs = reading.switchableInputs
                     self.sourceInputs = reading.inputs
                     self.activeScene = reading.scene
@@ -1243,14 +1251,21 @@ import VolumeCore
                     if let confirmed = stable.value {
                         self.applyWindowPolicy(for: confirmed)
                     }
-                    if self.panelOpen { self.refreshPanel() }
+                    self.drainWidgetInput()
+                    if self.panelOpen || self.panelModel.activeSourceID != self.sourceState?.id
+                        || self.panelModel.sourceInputs != self.sourceInputs
+                        || self.panelModel.xhflowPaired != self.xhflowReachable
+                        || self.panelModel.activeScene != self.activeScene
+                        || self.panelModel.xhflowHost != host || capabilitiesChanged {
+                        self.refreshPanel()
+                    }
                 } catch {
                     guard !Task.isCancelled else { break }
                     self.handleXHFlowFailure(error)
                     if !self.xhflowNeedsPairing {
                         stable.observe(nil); self.sourceState = nil
                     }
-                    if self.panelOpen { self.refreshPanel() }
+                    if self.panelOpen || self.panelModel.xhflowPaired { self.refreshPanel() }
                 }
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
             }

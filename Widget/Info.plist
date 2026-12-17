@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
-	<string>流光溢彩</string>
+	<string>小米电视音量</string>
 	<key>CFBundleExecutable</key>
 	<string>MiTVVolumeWidget</string>
 	<key>CFBundleIdentifier</key>
@@ -13,17 +13,17 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>流光溢彩</string>
+	<string>小米电视音量</string>
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.11.0</string>
+	<string>0.12.1</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>41</string>
+	<string>46</string>
 	<key>DTPlatformName</key>
 	<string>macosx</string>
 	<key>LSMinimumSystemVersion</key>

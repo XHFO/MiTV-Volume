@@ -1,4 +1,5 @@
 import AppKit
+import AppIntents
 import SwiftUI
 // import VolumeCore — compiled into this target
 import WidgetKit
@@ -249,5 +250,141 @@ struct MiTVVolumeWidgetBundle: WidgetBundle {
 
     var body: some Widget {
         SceneWidget()
+        InputWidget()
+    }
+}
+
+struct SwitchTVInputIntent: AppIntent {
+    static var title: LocalizedStringResource = "切换电视信号源"
+    static var isDiscoverable: Bool = false
+    @Parameter(title: "输入") var sourceID: String
+    @Parameter(title: "电视") var host: String
+
+    init() {}
+    init(_ id: String, host: String) {
+        self.sourceID = id
+        self.host = host
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let snapshot = WidgetSnapshot.load()
+        guard snapshot.xhflowPaired, !host.isEmpty, snapshot.inputHost == host,
+              snapshot.sources.contains(where: { $0.id == sourceID && $0.switchable == true }),
+              let suite = WidgetAppGroup.suite else { throw BindSceneIntentError.missingSource }
+        let request = WidgetInputRequest(id: sourceID, host: host)
+        suite.set(try JSONEncoder().encode(request), forKey: WidgetInputRequest.key)
+        suite.synchronize()
+        SceneWidgetHub.postPendingBindWakeup()
+        let id = "local.xh.MiTVVolume"
+        if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        }
+        return .result()
+    }
+}
+
+struct InputEntry: TimelineEntry {
+    let date = Date()
+    let snapshot: WidgetSnapshot
+}
+
+struct InputProvider: TimelineProvider {
+    func placeholder(in context: Context) -> InputEntry {
+        var sample = WidgetSnapshot(xhflowPaired: true, activeSourceID: "30")
+        sample.computerInputID = "30"
+        sample.sources = [("29","DP","display"),("23","HDMI 1","cable.connector"),
+                          ("24","HDMI 2","gamecontroller"),("30","USB-C","laptopcomputer"),
+                          ("34","电视主页","tv")].map { id, name, icon in
+            var row = WidgetSnapshot.Source(id: id, name: name, presetRaw: nil)
+            row.symbol = icon
+            row.switchable = true
+            return row
+        }
+        return InputEntry(snapshot: sample)
+    }
+    func getSnapshot(in context: Context, completion: @escaping (InputEntry) -> Void) {
+        completion(context.isPreview ? placeholder(in: context) : InputEntry(snapshot: .load()))
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<InputEntry>) -> Void) {
+        completion(Timeline(entries: [InputEntry(snapshot: .load())], policy: .after(Date().addingTimeInterval(900))))
+    }
+}
+
+struct InputWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetInputRequest.kind, provider: InputProvider()) { entry in
+            InputWidgetView(snapshot: entry.snapshot)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("信号源切换")
+        .description("直接切换电视输入或返回电视主页，勾选项为当前信号源。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+        .contentMarginsDisabled()
+    }
+}
+
+struct InputWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let snapshot: WidgetSnapshot
+    private var small: Bool { family == .systemSmall }
+
+    var body: some View {
+        let sources = snapshot.sources.filter { $0.switchable == true }
+        let cards = InputCardLayout(sources, computerID: snapshot.computerInputID, id: \.id)
+        let ports = cards.compact
+        VStack(spacing: 5) {
+            HStack {
+                Label("信号源切换", systemImage: "tv")
+                    .font(.system(size: small ? 12 : 14, weight: .semibold))
+                Spacer(minLength: 0)
+                if !small, snapshot.xhflowPaired, let name = snapshot.activeSourceName {
+                    Text(name).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                }
+            }
+            if !snapshot.xhflowPaired || sources.isEmpty {
+                Text(snapshot.xhflowPaired ? "电视暂未提供切换功能" : "请在小米电视音量中连接电视")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxHeight: .infinity)
+            } else {
+                ForEach(0..<((ports.count + 1) / 2), id: \.self) { row in
+                    HStack(spacing: 5) {
+                        ForEach(ports.dropFirst(row * 2).prefix(2), id: \.id) { source in
+                            button(source)
+                        }
+                    }
+                }
+                if let wide = cards.wide { button(wide, computer: cards.computerID != nil) }
+            }
+        }
+        .padding(small ? 11 : 14)
+    }
+
+    private func button(_ source: WidgetSnapshot.Source, computer: Bool = false) -> some View {
+        let active = source.id == snapshot.activeSourceID
+        return Button(intent: SwitchTVInputIntent(source.id, host: snapshot.inputHost ?? "")) {
+            HStack(spacing: 3) {
+                if !small || computer {
+                    Image(systemName: source.symbol ?? "tv")
+                }
+                Text(source.name).lineLimit(1).minimumScaleFactor(0.75)
+                if computer {
+                    Text("本机").font(.system(size: small ? 9 : 11)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(.primary.opacity(0.09), in: Capsule()).fixedSize()
+                }
+                if active { Image(systemName: "checkmark").fontWeight(.bold) }
+            }
+            .font(.system(size: small ? 11 : 13, weight: .medium))
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(active ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.085),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

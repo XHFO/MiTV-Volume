@@ -4,19 +4,21 @@
 
 [下载安装包](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-**当前版本：0.11.0（本地测试版）。** 支持 macOS 14 及以上（Liquid Glass 面板与桌面「流光溢彩」小组件需 macOS 26+），提供 Apple Silicon / Intel 通用应用。应用采用临时签名，尚未经过 Developer ID 签名和 Apple 公证。
+**源码版本 0.12.1，build 46**。当前构建需 macOS 26 或更新版本，桌面小组件面向 Apple Silicon。GitHub Releases 中的已发布版本可能较早。
 
-可与电视端 [XH 光流 · XHFlow](https://github.com/XHFO/XHFlow) 配合：在 Mac 上同步电视音量，并读取电视信号源、按输入绑定灯光场景预设；电视需安装并运行 XH 光流且配置后台可用。
+在「信号源设置 → Mac 连接的接口」中选择电脑接入的端口。菜单栏和「信号源切换」小组件会将它固定在底部双宽位置，并标注「本机」。勾号表示电视正在显示的输入。电视切到游戏机后，点底部的本机卡片即可切回 Mac。
 
 ## 界面预览
 
-<p>
-<img src="docs/screenshots/panel-v0.9.0-light.png" alt="小米电视音量 0.9.0 浅色菜单栏面板，桌面壁纸透过 Liquid Glass 可见" width="280">
-&nbsp;
-<img src="docs/screenshots/panel-v0.9.0-dark.png" alt="小米电视音量 0.9.0 深色菜单栏面板，桌面壁纸透过 Liquid Glass 可见" width="280">
-</p>
+以下是应用原生视图的示例截图。电视正在显示 HDMI 2，Mac 连接 DP。灯光卡片显示 HDMI 2 对应的游戏场景。
 
-0.9.0 菜单栏控制面板（浅色 / 深色），在真实桌面壁纸上截取以体现 Liquid Glass。与 [XHFO.NET 官网](https://xhfo.net/#mitv-volume)使用同一素材。截图说明见[素材记录](docs/screenshots/README.md)。
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/0.12.1/panel-dark.png"><img src="docs/screenshots/0.12.1/panel-light.png" alt="菜单栏 · 信号源，当前为 HDMI 2，双宽 DP 标有本机" width="328"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/0.12.1/input-medium-dark.png"><img src="docs/screenshots/0.12.1/input-medium-light.png" alt="信号源切换 · 中号，当前为 HDMI 2，双宽 DP 标有本机" width="344"></picture> &nbsp; <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/0.12.1/input-small-dark.png"><img src="docs/screenshots/0.12.1/input-small-light.png" alt="信号源切换 · 小号，当前为 HDMI 2，双宽 DP 标有本机" width="164"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/0.12.1/scene-medium-dark.png"><img src="docs/screenshots/0.12.1/scene-medium-light.png" alt="流光溢彩 · 中号，HDMI 2 绑定游戏场景" width="344"></picture> &nbsp; <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/0.12.1/scene-small-dark.png"><img src="docs/screenshots/0.12.1/scene-small-light.png" alt="流光溢彩 · 小号，HDMI 2 绑定游戏场景" width="164"></picture>
+
+[官网项目页](https://xhfo.net/projects/mitv-volume/) · [全部浅色与深色截图](docs/screenshots/README.md)
 
 ## 功能
 
@@ -28,6 +30,7 @@
 - 输出设备断开时隐藏代理，恢复连接后按此前状态恢复输出。
 - 仅菜单栏应用，无主窗口和 Dock 图标；点击常驻图标打开玻璃质感控制面板，电视、输出设备、等待时间、信号源、场景预设及登录自启均在面板中设置，各分区带 SF Symbol 图标。
 - 可与电视端 [XH 光流](https://github.com/XHFO/XHFlow) 配合：选定电视后按同一局域网 IP **自动发现并自动配对**（私有伴侣协议，无需输入 token），读取信号源并为每个输入绑定场景预设。**需电视安装 XH 光流 0.6.3+**；连不上时可手动指定 IP，二维码仅作兜底。
+- 「信号源切换」提供小号和中号桌面卡片。外接输入需 XH 光流 0.6.4+，返回电视主页需 0.6.6+ 并启用后台守护。菜单关闭时也会更新输入状态。
 - **桌面小组件「流光溢彩」（macOS 26+）**：中号 / 小号可切换场景；右键编辑可绑定指定信号源；状态与菜单栏面板同步。
 - 可隐藏菜单栏图标；再次打开应用恢复菜单入口。
 
@@ -82,7 +85,7 @@ swift test --disable-sandbox
 ./scripts/build.sh
 ```
 
-默认生成 `dist/MiTV-Volume-0.11.0.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
+默认生成 `dist/MiTV-Volume-0.12.1.zip`。可通过 `BUILD_DIR`、`DIST_DIR` 指定构建缓存与输出目录。构建不会安装系统音频组件。
 
 目录：
 

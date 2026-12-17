@@ -23,6 +23,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public var id: String
         public var name: String
         public var presetRaw: String?
+        public var symbol: String?
+        public var switchable: Bool?
 
         public init(id: String, name: String, presetRaw: String?) {
             self.id = id
@@ -38,6 +40,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var xhflowPaired: Bool
     public var activeSourceID: String?
     public var activeSourceName: String?
+    public var computerInputID: String?
+    public var inputHost: String?
+    public var inputFeedback: String?
     public var activeSceneRaw: String?
     public var syncEnabledOnTV: Bool
     public var sources: [Source]
@@ -135,5 +140,56 @@ public struct PendingSceneBind: Codable, Equatable, Sendable {
         guard let suite = WidgetAppGroup.suite else { return }
         suite.removeObject(forKey: WidgetAppGroup.pendingBindKey)
         suite.synchronize()
+    }
+}
+
+/// Only a recent request for the same TV may be consumed by the menu-bar host.
+public struct WidgetInputRequest: Codable, Sendable {
+    public let id: String
+    public let host: String
+    public let created: Date
+    public static let key = "PendingWidgetInput"
+    public static let kind = "local.xh.MiTVVolume.InputWidget"
+
+    public init(id: String, host: String, created: Date = Date()) {
+        self.id = id
+        self.host = host
+        self.created = created
+    }
+
+    public func matches(_ target: String, now: Date = Date()) -> Bool {
+        !target.isEmpty && host == target && (0..<15).contains(now.timeIntervalSince(created))
+    }
+
+    public static func take() -> WidgetInputRequest? {
+        guard let suite = WidgetAppGroup.suite, let data = suite.data(forKey: key) else { return nil }
+        suite.removeObject(forKey: key)
+        suite.synchronize()
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+}
+
+/// Shared by the menu and both widget sizes. A remote input change only moves
+/// the checkmark. The return target stays in the same place.
+public struct InputCardLayout<Source> {
+    public let compact: [Source]
+    public let wide: Source?
+    public let computerID: String?
+
+    public init(_ sources: [Source], computerID: String?, id: KeyPath<Source, String>) {
+        var remaining = sources
+        let index = remaining.firstIndex {
+            $0[keyPath: id] == computerID && $0[keyPath: id] != "34"
+        }
+        self.computerID = index == nil ? nil : computerID
+        if let index {
+            wide = remaining.remove(at: index)
+        } else if remaining.count % 2 == 1 {
+            let fallback = remaining.firstIndex { $0[keyPath: id] == "34" } ?? remaining.count - 1
+            wide = remaining.remove(at: fallback)
+        } else {
+            wide = nil
+        }
+        compact = remaining
     }
 }

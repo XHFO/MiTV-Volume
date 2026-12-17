@@ -35,6 +35,11 @@ struct ControlPanelView: View {
                         hairline
                     }
 
+                    if model.xhflowPaired && !model.switchableInputs.isEmpty {
+                        inputShortcuts
+                        hairline
+                    }
+
                     devicesSection
                     hairline
 
@@ -57,7 +62,7 @@ struct ControlPanelView: View {
                     hairline
 
                     disclosure(
-                        "电视信号源",
+                        "信号源设置",
                         symbol: PanelSymbols.signalSourcesMenu,
                         isOpen: $expandSource,
                         tip: sourceSectionTip,
@@ -650,6 +655,65 @@ struct ControlPanelView: View {
         }
     }
 
+    private var inputShortcuts: some View {
+        let cards = InputCardLayout(model.switchableInputs, computerID: model.computerInputID, id: \.identifier)
+        return VStack(spacing: 0) {
+            sectionLabel("切换信号源", symbol: "tv")
+            VStack(spacing: 6) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 6) {
+                    ForEach(cards.compact, id: \.identifier) { input in
+                        inputButton(input)
+                    }
+                }
+                if let wide = cards.wide {
+                    inputButton(wide, computer: cards.computerID != nil)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+            if !model.inputFeedback.isEmpty {
+                noteRow(model.inputFeedback, symbol: model.switchingInput ? "hourglass" : "info.circle")
+            }
+        }
+    }
+
+    private func inputButton(_ input: TVInputState, computer: Bool = false) -> some View {
+        let current = input.identifier == model.activeSourceID
+        let name = model.displayName(for: input)
+        return Button {
+            if (!current || input == .builtIn) && !model.switchingInput {
+                actions.switchTVInput(input.identifier)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.displaySymbol(for: input))
+                    .foregroundStyle(sourceTint(input.identifier))
+                Text(name).lineLimit(1)
+                if computer {
+                    Text("本机").font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.primary.opacity(0.09), in: Capsule())
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
+                if current {
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(current ? .regular.tint(sourceTint(input.identifier).opacity(0.32)).interactive()
+                             : .clear.interactive(), in: .rect(cornerRadius: 9))
+        .disabled(model.switchingInput)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .help(name + " · " + input.label)
+    }
+
     private var sourceSectionTip: String {
         var lines = [
             "读取与切换依赖电视端 XH 光流；默认使用所选电视局域网 IP，同网会自动配对。请保持电视上配置后台开启。"
@@ -719,24 +783,8 @@ struct ControlPanelView: View {
         if model.xhflowHost != nil {
             menuAction("重新连接", symbol: "arrow.clockwise") { actions.reconnectXHFlow() }
         }
-        if model.xhflowPaired {
-            sectionLabel("切换电视输入", symbol: "tv")
-            if model.switchableInputs.isEmpty {
-                noteRow("需 XH 光流 0.6.4 及支持切换的电视", symbol: "info.circle")
-            } else {
-                ForEach(model.switchableInputs, id: \.identifier) { input in
-                    menuRow(title: model.displayName(for: input), symbol: model.displaySymbol(for: input),
-                            symbolColor: sourceTint(input.identifier),
-                            selected: input.identifier == model.activeSourceID,
-                            muted: input.identifier == model.activeSourceID,
-                            enabled: !model.switchingInput && input.identifier != model.activeSourceID) {
-                        actions.switchTVInput(input.identifier)
-                    }
-                }
-            }
-            if !model.inputFeedback.isEmpty {
-                noteRow(model.inputFeedback, symbol: model.switchingInput ? "hourglass" : "info.circle")
-            }
+        if model.xhflowPaired && model.switchableInputs.isEmpty {
+            noteRow("切换输入需 XH 光流 0.6.4 及支持切换的电视", symbol: "info.circle")
         }
         toggleRow("切走时自动切换音频", "speaker.badge.ellipsis",
                   model.sourceSwitchEnabled,
@@ -745,10 +793,11 @@ struct ControlPanelView: View {
         }
 
         sectionLabel("Mac 连接的接口", symbol: "desktopcomputer")
-        if model.sourceInputs.isEmpty {
+        let ports = model.sourceInputs.filter { $0 != .builtIn }
+        if ports.isEmpty {
             noteRow(model.xhflowPaired ? "等待输入列表…" : "等待 XH 光流连接…", symbol: "cable.connector")
         } else {
-            ForEach(model.sourceInputs, id: \.identifier) { input in
+            ForEach(ports, id: \.identifier) { input in
                 menuRow(
                     title: model.displayName(for: input),
                     symbol: model.displaySymbol(for: input),

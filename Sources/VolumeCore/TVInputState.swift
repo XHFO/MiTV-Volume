@@ -11,7 +11,7 @@ public struct TVInputState: Equatable, Sendable {
 
     public var identifier: String { id }
 
-    public static let builtIn = TVInputState(id: "__builtin__", label: "电视桌面 / 内置应用")
+    public static let builtIn = TVInputState(id: "34", label: "电视主页")
 
     public static func external(_ id: String, label: String? = nil) -> TVInputState {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -84,12 +84,16 @@ public struct TVInputState: Equatable, Sendable {
             else if let value = row["id"] as? Int { raw = String(value) }
             else if let value = row["id"] as? NSNumber { raw = value.stringValue }
             else { raw = nil }
-            guard let raw, !raw.isEmpty, raw != "34" else { continue }
+            guard let raw, !raw.isEmpty, raw != "__builtin__" else { continue }
             guard seen.insert(raw).inserted else { continue }
             let label = (row["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             values.append(.external(raw, label: label))
         }
-        return values.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        return values.sorted {
+            if $0 == .builtIn { return false }
+            if $1 == .builtIn { return true }
+            return $0.label.localizedStandardCompare($1.label) == .orderedAscending
+        }
     }
 }
 

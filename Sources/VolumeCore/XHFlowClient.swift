@@ -155,8 +155,10 @@ public enum XHFlowClient {
             scene: scene,
             enabled: enabled,
             savedConfigFingerprint: (fingerprint?.isEmpty == false) ? fingerprint : nil,
-            switchableInputs: (root["supportsInputSwitch"] as? Bool == true)
-                ? reading.inputs.filter { ["23", "24", "29", "30"].contains($0.identifier) } : [],
+            switchableInputs: reading.inputs.filter { input in
+                if input == .builtIn { return root["supportsHomeSwitch"] as? Bool == true }
+                return root["supportsInputSwitch"] as? Bool == true && ["23", "24", "29", "30"].contains(input.identifier)
+            },
             supportsCompanionPair: root["supportsCompanionPair"] as? Bool ?? false
         )
     }
@@ -388,7 +390,7 @@ public enum XHFlowClient {
         guard live.switchableInputs.contains(where: { $0.identifier == id }) else {
             throw VolumeError("电视未提供此输入的切换能力")
         }
-        guard live.current.identifier != id else { return }
+        guard id == TVInputState.builtIn.id || live.current.identifier != id else { return }
         try Task.checkCancellation()
         let reply = try await jsonObject(host: host, token: token, companionToken: companionToken,
             path: "/api/input", method: "POST", body: JSONEncoder().encode(["id": id]),

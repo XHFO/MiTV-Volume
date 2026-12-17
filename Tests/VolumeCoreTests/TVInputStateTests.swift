@@ -30,8 +30,8 @@ final class TVInputStateTests: XCTestCase {
         let reading = try TVInputState.parseStatus(status())
         XCTAssertEqual(reading.current.identifier, "30")
         XCTAssertEqual(reading.current.label, "USB-C")
-        XCTAssertEqual(reading.inputs.map(\.label), ["DP", "HDMI 1", "HDMI 2", "USB-C"])
-        XCTAssertFalse(reading.inputs.contains { $0.identifier == "34" })
+        XCTAssertEqual(reading.inputs.map(\.label), ["DP", "HDMI 1", "HDMI 2", "USB-C", "电视主页"])
+        XCTAssertTrue(reading.inputs.contains { $0.identifier == "34" })
     }
 
     func testBuiltInSystemPictureMapsToDesktop() throws {
