@@ -9,6 +9,13 @@ import VolumeCore
         let isBuiltin: Bool
     }
 
+    let tvSoftware = TVSoftwareController()
+    @Published var showingTVSoftware = false
+    @Published var guideStep: SetupStep?
+    @Published var networkCheck: NetworkCheck = .idle
+    @Published var pendingActivation = false
+    @Published var needsAudioAuthorization = false
+    @Published var proxyIsDefault = false
     @Published var statusTitle = "未配置 · 请选择电视和输出设备"
     @Published var banner = ""
     @Published var searching = false
@@ -55,8 +62,8 @@ import VolumeCore
     @Published var windowRestoreOnReturn = true
     @Published var windowMoveTrusted = false
     @Published var accessibilityPromptSuppressed = false
-    /// True after Local Network privacy probe reports PolicyDenied.
-    @Published var localNetworkDenied = false
+    /// Only an explicit system policy denial counts. A timeout is inconclusive.
+    var localNetworkDenied: Bool { networkCheck == .denied }
     @Published var localNetworkPromptSuppressed = false
     @Published var stageManagerEnabled = false
     @Published var windowDisplays: [DisplayChoice] = []

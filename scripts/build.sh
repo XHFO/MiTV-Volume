@@ -37,12 +37,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>小米电视音量</string>
 <key>CFBundleDisplayName</key><string>小米电视音量</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.12.1</string>
-<key>CFBundleVersion</key><string>46</string>
+<key>CFBundleShortVersionString</key><string>0.13.0</string>
+<key>CFBundleVersion</key><string>52</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSLocalNetworkUsageDescription</key><string>读取并同步你指定的小米电视音量，并通过电视端 XH 光流读取信号源、写入场景预设。</string>
+<key>NSLocalNetworkUsageDescription</key><string>查找同一网络中的小米或 Redmi 电视，读取和调节音量。连接 XH 光流后，还可切换信号源和灯光场景。</string>
 <key>NSBonjourServices</key>
 <array>
   <string>_mitvvolume-lnp._tcp</string>
@@ -74,6 +74,24 @@ if [ ! -f "$app/Contents/Resources/AppIcon.icns" ] || [ ! -f "$app/Contents/Reso
   exit 1
 fi
 ditto --norsrc --noextattr "$build/driver/MiTVVolumeDriver.driver" "$app/Contents/Resources/MiTVVolumeDriver.driver"
+cp -X "$root/docs/GETTING_STARTED.md" "$app/Contents/Resources/GETTING_STARTED.md"
+# Distribution builds can include the signed companion APK for offline use. A normal
+# checkout with no APK configured gets releases from GitHub on demand.
+if [[ -n "${XHFLOW_APK:-}" ]]; then
+  digest="$(shasum -a 256 "$XHFLOW_APK" | awk '{print $1}')"
+  if [[ "$digest" != "261c93558cffc01f73cf197c809d386ae19b6849a5a38dba753f316b6710c756" ]]; then
+    echo "Unexpected XH Flow APK digest" >&2
+    exit 1
+  fi
+  cp -X "$XHFLOW_APK" "$app/Contents/Resources/XHFlow-0.6.7.apk"
+  chmod 644 "$app/Contents/Resources/XHFlow-0.6.7.apk"
+  cp -X "$root/Resources/XHFlow-LICENSE.txt" "$app/Contents/Resources/"
+fi
+guide_images="$app/Contents/Resources/screenshots"
+mkdir -p "$guide_images/0.12.1" "$guide_images/0.13.0"
+# Exclude Finder metadata on screenshots, which invalidates codesigning.
+cp -X "$root/docs/screenshots/0.12.1/"{panel,input-medium,scene-medium}-light.png "$guide_images/0.12.1/"
+cp -X "$root/docs/screenshots/0.13.0/"*.png "$guide_images/0.13.0/"
 cp "$root/Resources/enable-audio.sh" "$app/Contents/Resources/enable-audio.sh"
 chmod 644 "$app/Contents/Resources/enable-audio.sh"
 # WidgetKit extension (macOS 26+): interactive 流光溢彩 scene controls.
@@ -144,5 +162,5 @@ fi
 rm -rf "$dist/小米电视音量.app" "$dist/MiTV Volume.app"
 ditto --norsrc --noextattr "$app" "$dist/小米电视音量.app"
 # The only downloadable item is one self-contained application. No separate installer.
-ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.12.1.zip"
-printf 'Built: %s\n' "$dist/MiTV-Volume-0.12.1.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$dist/MiTV-Volume-0.13.0.zip"
+printf 'Built: %s\n' "$dist/MiTV-Volume-0.13.0.zip"

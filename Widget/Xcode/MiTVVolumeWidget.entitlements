@@ -8,7 +8,5 @@
 	<array>
 		<string>2N92534HPD.group.local.xh.MiTVVolume</string>
 	</array>
-	<key>com.apple.security.get-task-allow</key>
-	<true/>
 </dict>
 </plist>

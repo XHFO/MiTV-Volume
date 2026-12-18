@@ -10,6 +10,11 @@ struct ControlPanelView: View {
     let dismiss: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
+    private enum PanelSection: Hashable {
+        case devices, scenes, source, windows, appearance, more
+    }
+
+    @State private var revealSection: PanelSection?
     @State private var expandDevices = false
     @State private var expandSource = false
     @State private var expandWindow = false
@@ -28,72 +33,18 @@ struct ControlPanelView: View {
         VStack(spacing: 0) {
             statusHeader
             hairline
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 0) {
-                    if !model.banner.isEmpty {
-                        noteRow(model.banner, symbol: "info.circle")
-                        hairline
+            ScrollViewReader { reader in
+                menuContents
+                    .onChange(of: revealSection) { _, target in
+                        guard let target else { return }
+                        // Only follow an explicit expansion, never a status refresh.
+                        DispatchQueue.main.async {
+                            guard revealSection == target else { return }
+                            revealSection = nil
+                            reader.scrollTo(target, anchor: .top)
+                        }
                     }
-
-                    if model.xhflowPaired && !model.switchableInputs.isEmpty {
-                        inputShortcuts
-                        hairline
-                    }
-
-                    devicesSection
-                    hairline
-
-                    if !model.isSessionReady {
-                        enableRow
-                        hairline
-                    }
-
-                    disclosure(
-                        "流光溢彩",
-                        symbol: "sparkles",
-                        isOpen: $expandScenes,
-                        tip: model.xhflowPaired
-                            ? "灯光场景按信号源绑定。需电视安装 XH 光流 0.6.3+；同网自动配对，无需输入 token。未使用时可折叠本段。"
-                            : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；若电视要求配对，粘贴二维码链接即可。未使用时可折叠本段。",
-                        chromeOnHover: true
-                    ) {
-                        sceneSectionBody
-                    }
-                    hairline
-
-                    disclosure(
-                        "信号源设置",
-                        symbol: PanelSymbols.signalSourcesMenu,
-                        isOpen: $expandSource,
-                        tip: sourceSectionTip,
-                        chromeOnHover: true
-                    ) {
-                        sourceBody
-                    }
-                    hairline
-
-                    disclosure(
-                        "窗口归位",
-                        symbol: "macwindow.on.rectangle",
-                        isOpen: $expandWindow,
-                        tip: windowSectionTip,
-                        chromeOnHover: true
-                    ) {
-                        windowBody
-                    }
-                    hairline
-
-                    disclosure("音频外观", symbol: "paintpalette", isOpen: $expandAppearance, chromeOnHover: true) {
-                        appearanceBody
-                    }
-                    hairline
-
-                    disclosure("更多", symbol: "ellipsis.circle", isOpen: $expandSystem, chromeOnHover: true) {
-                        systemBody
-                    }
-                }
             }
-            .scrollContentBackground(.hidden)
         }
         .frame(width: 328)
         .padding(.vertical, 4)
@@ -104,13 +55,99 @@ struct ControlPanelView: View {
             expandScenes = expandScenes || model.xhflowNeedsPairing
             draftVolume = model.volumeScalar
         }
-        .onChange(of: model.isSessionReady) { ready in
+        .onChange(of: model.isSessionReady) { _, ready in
             if ready { expandDevices = false }
         }
-        .onChange(of: model.volumeValue) { _ in
+        .onChange(of: model.volumeValue) {
             guard !isDraggingVolume else { return }
             draftVolume = model.volumeScalar
         }
+    }
+
+    private var menuContents: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                if !model.banner.isEmpty {
+                    noteRow(model.banner, symbol: "info.circle")
+                    hairline
+                }
+
+                if model.xhflowPaired && !model.switchableInputs.isEmpty {
+                    inputShortcuts
+                    hairline
+                }
+
+                if model.xhflowPaired {
+                    TVUpdateNotice(software: model.tvSoftware) { actions.showTVSoftware(true) }
+                }
+                if model.localNetworkDenied && !model.localNetworkPromptSuppressed {
+                    menuAction("本地网络未授权 · 查看解决方法", symbol: "network.slash") {
+                        actions.showGuide(.network)
+                    }
+                    hairline
+                }
+                if model.windowMoveOnAway && !model.windowMoveTrusted && !model.accessibilityPromptSuppressed {
+                    menuAction("窗口归位等待授权 · 打开辅助功能", symbol: "hand.raised") {
+                        actions.openAccessibility()
+                    }
+                }
+                devicesSection.id(PanelSection.devices)
+                hairline
+
+                if !model.isSessionReady {
+                    if model.canEnable && model.needsAudioAuthorization && !model.activating {
+                        noteRow("启用时需管理员授权，声音会短暂停顿。请先暂停通话或播放。", symbol: "lock.shield")
+                    }
+                    enableRow
+                    hairline
+                }
+
+                disclosure(
+                    .scenes, "流光溢彩",
+                    symbol: "sparkles",
+                    isOpen: $expandScenes,
+                    tip: model.xhflowPaired
+                        ? "灯光场景按信号源绑定。需电视安装 XH 光流 0.6.3+；同网自动配对，无需输入 token。未使用时可折叠本段。"
+                        : "灯光场景按信号源绑定。选择电视后会自动连接同 IP 上的 XH 光流；若电视要求配对，粘贴二维码链接即可。未使用时可折叠本段。",
+                    chromeOnHover: true
+                ) {
+                    sceneSectionBody
+                }
+                hairline
+
+                disclosure(
+                    .source, "信号源设置",
+                    symbol: PanelSymbols.signalSourcesMenu,
+                    isOpen: $expandSource,
+                    tip: sourceSectionTip,
+                    chromeOnHover: true
+                ) {
+                    sourceBody
+                }
+                hairline
+
+                disclosure(
+                    .windows, "窗口归位",
+                    symbol: "macwindow.on.rectangle",
+                    isOpen: $expandWindow,
+                    tip: windowSectionTip,
+                    chromeOnHover: true
+                ) {
+                    windowBody
+                }
+                hairline
+
+                disclosure(.appearance, "音频外观", symbol: "paintpalette", isOpen: $expandAppearance, chromeOnHover: true) {
+                    appearanceBody
+                }
+                hairline
+
+                disclosure(.more, "更多", symbol: "ellipsis.circle", isOpen: $expandSystem, chromeOnHover: true) {
+                    systemBody
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
     }
 
     private var statusHeader: some View {
@@ -126,7 +163,8 @@ struct ControlPanelView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                if model.volumeConnected, let value = model.volumeValue {
+                if model.volumeConnected, let value = model.volumeValue,
+                   !model.statusTitle.hasSuffix("\(value)/\(model.volumeMaximum)") {
                     Text("\(value)")
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -197,7 +235,7 @@ struct ControlPanelView: View {
             Button {
                 guard canCollapse else { return }
                 expandDevices.toggle()
-                scheduleRelayout()
+                scheduleRelayout(revealing: expandDevices ? .devices : nil)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: canCollapse && !isOpen ? "checkmark.circle.fill" : "cable.connector")
@@ -250,16 +288,19 @@ struct ControlPanelView: View {
                         ) { actions.selectTV(tv) }
                     }
                 }
-                if let selected = model.selectedTV, !model.televisions.contains(selected) {
-                    menuRow(title: selected.name, subtitle: selected.host, symbol: "tv.fill", selected: true, muted: true) {}
-                }
                 menuAction("手动填写电视 IP…", symbol: "network", enabled: !model.searching && !model.activating) {
                     actions.enterTVHost()
                 }
                 menuAction("重新搜索电视", symbol: "arrow.clockwise", enabled: !model.searching && !model.activating) {
                     actions.searchTVs()
                 }
-                if model.localNetworkDenied {
+                if model.networkCheck == .noTV {
+                    menuAction("打开本地网络设置…", symbol: "gear") {
+                        actions.openLocalNetworkSettings()
+                    }
+                } else if model.networkCheck == .noNetwork {
+                    noteRow("请连接 Wi-Fi 或以太网后重新搜索。", symbol: "wifi.slash")
+                } else if model.localNetworkDenied {
                     noteRow(
                         "局域网访问未授权，自动发现与电视通信会被系统拦截。",
                         symbol: "network.slash"
@@ -299,7 +340,7 @@ struct ControlPanelView: View {
                 Image(systemName: model.activating ? "hourglass" : "bolt.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: Metrics.icon)
-                Text(model.activating ? "正在启用…" : "重试启用电视和设备")
+                Text(model.activating ? "正在启用…" : model.pendingActivation ? "重试启用" : "启用音量控制")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
             }
@@ -309,7 +350,7 @@ struct ControlPanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!model.canEnable || model.activating)
+        .disabled(!model.canEnable || model.activating || model.searching || model.localNetworkDenied)
     }
 
     @ViewBuilder
@@ -788,7 +829,7 @@ struct ControlPanelView: View {
         }
         toggleRow("切走时自动切换音频", "speaker.badge.ellipsis",
                   model.sourceSwitchEnabled,
-                  enabled: model.xhflowPaired && model.computerInputID != nil) {
+                  enabled: model.sourceSwitchEnabled || (model.xhflowPaired && model.computerInputID != nil)) {
             actions.toggleSourceSwitch()
         }
 
@@ -810,6 +851,7 @@ struct ControlPanelView: View {
         }
 
         sectionLabel("备用音频", symbol: "speaker.wave.1")
+        noteRow("音频切换无需辅助功能。切走期间手动改选其他输出，切回时会保留你的选择。", symbol: "info.circle")
         menuRow(title: "Mac 内置扬声器", symbol: "laptopcomputer", selected: model.fallbackOutputUID == nil, muted: model.fallbackOutputUID == nil) {
             actions.selectFallback(nil)
         }
@@ -860,7 +902,7 @@ struct ControlPanelView: View {
             model.windowMoveTrusted ? "切离电脑输入时移动窗口" : "切离时移动窗口（需辅助功能）",
             "arrow.up.left.and.arrow.down.right",
             model.windowMoveOnAway,
-            enabled: model.xhflowPaired && model.computerInputID != nil
+            enabled: model.windowMoveOnAway || (model.xhflowPaired && model.computerInputID != nil)
         ) { actions.toggleWindowMove() }
 
         sectionLabel("目标显示器", symbol: "display")
@@ -917,6 +959,9 @@ struct ControlPanelView: View {
 
     @ViewBuilder
     private var systemBody: some View {
+        menuAction("显示新手引导", symbol: "book.closed") { actions.showGuide(.network) }
+            .help("从第一步查看设置和权限说明，保留已有配置")
+        menuAction("电视端安装与更新", symbol: "tv.and.mediabox") { actions.showTVSoftware(true) }
         toggleRow("登录后自动启动", "power.circle", model.loginStatus != .off, mixed: model.loginStatus == .needsApproval) {
             actions.toggleLogin()
         }
@@ -968,7 +1013,8 @@ struct ControlPanelView: View {
             .padding(.bottom, 4)
     }
 
-    private func scheduleRelayout() {
+    private func scheduleRelayout(revealing section: PanelSection?) {
+        revealSection = section
         // Immediate + next turn: glass / ScrollView often need a second pass.
         actions.relayoutPanel()
         DispatchQueue.main.async {
@@ -992,6 +1038,7 @@ struct ControlPanelView: View {
     }
 
     private func disclosure<Content: View>(
+        _ section: PanelSection,
         _ title: String,
         symbol: String,
         isOpen: Binding<Bool>,
@@ -1008,7 +1055,7 @@ struct ControlPanelView: View {
                 chromeOnHover: chromeOnHover
             ) {
                 isOpen.wrappedValue.toggle()
-                scheduleRelayout()
+                scheduleRelayout(revealing: isOpen.wrappedValue ? section : nil)
             }
 
             if isOpen.wrappedValue {
@@ -1017,6 +1064,7 @@ struct ControlPanelView: View {
                     .transition(.opacity)
             }
         }
+        .id(section)
     }
 
     private func menuRow(

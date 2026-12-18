@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import CoreAudio
+import OSLog
 import VolumeCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -42,9 +43,10 @@ import VolumeCore
     private var xhflowNeedsPairing = false
     private var xhflowAutoPairing = false
     private var xhflowCompanionPaired = false
-    private var didOfferXHFlowPairingThisLaunch = false
-    private var localNetworkDenied = false
-    private var localNetworkProbeTask: Task<Void, Never>?
+    private var recheckNetworkOnOpen = false
+    private var lastManualHost: String?
+    private let discoveryLog = Logger(subsystem: "local.xh.MiTVVolume", category: "Discovery")
+    private var checkAccessibilityTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -64,9 +66,29 @@ import VolumeCore
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         panel.onVisibilityChange = { [weak self] open in
             self?.panelOpen = open
-            if open { self?.refreshScenes(force: true) }
+            guard open, let self else { return }
+            if self.panelModel.xhflowPaired { self.panelModel.tvSoftware.checkIfDue() }
+            if self.preferences.windowMoveOnAway && !self.panelModel.windowMoveTrusted && WindowRelocator.isTrusted {
+                self.checkAccessibilityTask?.cancel()
+                self.accessibilityGranted()
+            }
+            if self.recheckNetworkOnOpen {
+                self.recheckNetworkOnOpen = false
+                self.checkNetworkAndDiscover()
+            }
+            if self.panelModel.guideStep == nil || self.panelModel.guideStep == .extras {
+                self.refreshScenes(force: true)
+            }
         }
         item.isVisible = preferences.showMenuBarIcon || selectedTV == nil || selectedOutputUID == nil || defaults.bool(forKey: "PendingActivation")
+        if !isScreenshotDemo {
+            panelModel.guideStep = SetupStep.initial(hasTV: selectedTV != nil, hasOutput: selectedOutputUID != nil,
+                                                   pending: defaults.bool(forKey: "PendingActivation"))
+            if panelModel.guideStep == nil && selectedOutputUID.map(ProxyDevice.isConnected) == true && !AudioSetup.isReady {
+                panelModel.guideStep = .devices
+            }
+            if panelModel.guideStep != nil { item.isVisible = true }
+        }
         installSceneWidgetBridge()
         installWidgetURLHandler()
         refreshPanel()
@@ -81,13 +103,15 @@ import VolumeCore
             (AudioSetup.isReady || !ProxyDevice.isConnected(selectedOutputUID ?? "")) {
             start(activate: ProxyDevice.currentOutputUID == selectedOutputUID)
         }
-        search()
-        // Re-request Accessibility each launch while window move needs it, unless suppressed.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.ensureAccessibilityPermission(promptIfNeeded: true)
+        // Explain local network access before making the first LAN request.
+        if panelModel.guideStep != .network && !isScreenshotDemo {
+            search()
         }
-        // Local Network: system alert only appears while undetermined; denied needs Settings.
-        scheduleLocalNetworkCheck(remindIfDenied: true)
+        if panelModel.guideStep != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.presentGuideIfNeeded()
+            }
+        }
         if isScreenshotDemo {
             // Optional: MITV_SCREENSHOT_APPEARANCE=light|dark for marketing captures.
             let appearanceFlag = ProcessInfo.processInfo.environment["MITV_SCREENSHOT_APPEARANCE"]?
@@ -137,10 +161,45 @@ import VolumeCore
         panel.toggle(relativeTo: item.button, model: panelModel, actions: panelActions())
     }
 
+    private func presentGuideIfNeeded() {
+        guard panelModel.guideStep != nil, !panel.isVisible else { return }
+        refreshPanel()
+        panel.present(relativeTo: item.button, model: panelModel, actions: panelActions())
+    }
+
+    private func showGuide(_ step: SetupStep?) {
+        panelModel.guideStep = step
+        if step == .extras, !xhflowReachable, selectedTV != nil {
+            refreshScenes(force: true)
+        }
+        refreshPanel()
+    }
+
+    private func useProxy() {
+        guard panelModel.isSessionReady, syncedVolume != nil else { return }
+        do {
+            try ProxyDevice.makeDefault(ProxyDevice.uid)
+            menuMessage = ""
+        } catch { menuMessage = error.localizedDescription }
+        refreshPanel()
+    }
+
     private func panelActions() -> ControlPanelActions {
         ControlPanelActions(
+            showTVSoftware: { [weak self] show in
+                guard let self else { return }
+                self.panelModel.showingTVSoftware = show
+                self.refreshPanel()
+                if show {
+                    self.panelModel.tvSoftware.open(token: self.xhflowTokenOrEmpty(),
+                                                    companion: self.xhflowCompanionOrEmpty())
+                }
+            },
+            showGuide: { [weak self] step in self?.showGuide(step) },
+            checkNetwork: { [weak self] in self?.checkNetworkAndDiscover() },
+            useProxy: { [weak self] in self?.useProxy() },
             selectTV: { [weak self] tv in self?.selectTV(tv) },
-            searchTVs: { [weak self] in self?.search() },
+            searchTVs: { [weak self] in self?.checkNetworkAndDiscover() },
             enterTVHost: { [weak self] in self?.setManualTVHost() },
             selectOutput: { [weak self] uid in self?.selectOutput(uid) },
             enableSelection: { [weak self] in self?.save() },
@@ -179,9 +238,15 @@ import VolumeCore
                 self?.refreshPanel()
             },
             selectWindowDisplay: { [weak self] id in self?.selectWindowDisplay(id) },
-            openAccessibility: { WindowRelocator.openAccessibilitySettings() },
+            openAccessibility: { [weak self] in
+                self?.watchAccessibilityGrant()
+                WindowRelocator.openAccessibilitySettings()
+            },
             suppressAccessibilityPrompt: { [weak self] in self?.suppressAccessibilityPrompt() },
-            openLocalNetworkSettings: { LocalNetworkAccess.openSettings() },
+            openLocalNetworkSettings: { [weak self] in
+                self?.recheckNetworkOnOpen = true
+                LocalNetworkAccess.openSettings()
+            },
             suppressLocalNetworkPrompt: { [weak self] in self?.suppressLocalNetworkPrompt() },
             renameDevice: { [weak self] in self?.renameDevice() },
             resetDeviceName: { [weak self] in
@@ -243,7 +308,7 @@ import VolumeCore
         panelModel.banner = menuMessage
         panelModel.searching = searching
         panelModel.activating = activating
-        if let syncedVolume {
+        if let syncedVolume, !activating {
             panelModel.volumeValue = syncedVolume.value
             panelModel.volumeMaximum = syncedVolume.maximum
             panelModel.volumeConnected = true
@@ -252,6 +317,11 @@ import VolumeCore
             panelModel.volumeConnected = false
         }
         let defaults = UserDefaults.standard
+        panelModel.pendingActivation = defaults.bool(forKey: "PendingActivation")
+        let audioReady = AudioSetup.isReady
+        if panelModel.guideStep != nil {
+            panelModel.proxyIsDefault = ProxyDevice.currentOutputUID == ProxyDevice.uid
+        }
         // Ready = persisted + matching current picks + sync worker alive (not merely selected).
         panelModel.isSessionReady = selectedTV != nil
             && selectedOutputUID != nil
@@ -261,9 +331,12 @@ import VolumeCore
             && !defaults.bool(forKey: "PendingActivation")
             && !activating
             && worker != nil
+            && audioReady
         panelModel.televisions = {
             var choices = televisions
-            if let selectedTV, !choices.contains(selectedTV) { choices.insert(selectedTV, at: 0) }
+            if let selectedTV, !choices.contains(where: { $0.host == selectedTV.host }) {
+                choices.insert(selectedTV, at: 0)
+            }
             return choices
         }()
         panelModel.selectedTV = selectedTV
@@ -282,6 +355,7 @@ import VolumeCore
         panelModel.sourceSwitchEnabled = preferences.sourceSwitchEnabled
         panelModel.fallbackOutputUID = preferences.fallbackOutputUID
         panelModel.xhflowHost = resolvedXHFlowHost()
+        panelModel.tvSoftware.select(host: panelModel.xhflowHost, tv: selectedTV)
         panelModel.xhflowManualHost = preferences.xhflowManualHost
         panelModel.xhflowPaired = xhflowReachable
         panelModel.xhflowAutoPairing = xhflowAutoPairing
@@ -292,9 +366,10 @@ import VolumeCore
         panelModel.windowMoveOnAway = preferences.windowMoveOnAway
         panelModel.windowRestoreOnReturn = preferences.windowRestoreOnReturn
         panelModel.windowMoveTrusted = WindowRelocator.isTrusted
-        if WindowRelocator.isTrusted { preferences.accessibilityPromptSuppressed = false }
+        if panelModel.windowMoveTrusted && preferences.accessibilityPromptSuppressed {
+            preferences.accessibilityPromptSuppressed = false
+        }
         panelModel.accessibilityPromptSuppressed = preferences.accessibilityPromptSuppressed
-        panelModel.localNetworkDenied = localNetworkDenied
         panelModel.localNetworkPromptSuppressed = preferences.localNetworkPromptSuppressed
         panelModel.stageManagerEnabled = WindowRelocator.isStageManagerEnabled
         panelModel.windowDisplays = WindowRelocator.availableDisplays().map {
@@ -305,6 +380,7 @@ import VolumeCore
         panelModel.customDeviceName = preferences.customDeviceName
         panelModel.deviceIconStyle = preferences.deviceIconStyle
         panelModel.supportsDeviceIcons = ProxyDevice.supportsDeviceIcons
+        panelModel.needsAudioAuthorization = !audioReady || !panelModel.supportsDeviceIcons
         switch preferences.loginStatus {
         case .enabled: panelModel.loginStatus = .on
         case .requiresApproval: panelModel.loginStatus = .needsApproval
@@ -439,9 +515,9 @@ import VolumeCore
         guard isScreenshotDemo else { return }
 
         let tv = DiscoveredTV(
-            host: "192.168.100.145",
-            name: "XH 的 REDMI 显示器 G Pro 32U 2026",
-            identity: "demo-redmi-gpro-32u"
+            host: "192.168.1.80",
+            name: "Redmi 显示器",
+            identity: "demo-display"
         )
         let output = ProxyDevice.Output(id: 0, uid: "demo-hdmi-output", name: "Mi Monitor")
         let typeC = TVInputState.external("30", label: "Type-C / DP 2")
@@ -488,9 +564,10 @@ import VolumeCore
     }
 
     private func selectTV(_ tv: DiscoveredTV) {
+        lastManualHost = nil
         selectedTV = tv
         menuMessage = ""
-        if preferences.xhflowManualHost == nil {
+        if preferences.xhflowManualHost == nil && panelModel.guideStep == nil {
             xhflowReachable = false
             xhflowNeedsPairing = false
             startSourceMonitor()
@@ -502,13 +579,14 @@ import VolumeCore
 
     private func setManualTVHost() {
         panel.dismiss()
-        let field = NSTextField(string: selectedTV?.host ?? UserDefaults.standard.string(forKey: "TVHost") ?? "")
+        defer { presentGuideIfNeeded() }
+        let field = NSTextField(string: lastManualHost ?? selectedTV?.host ?? UserDefaults.standard.string(forKey: "TVHost") ?? "")
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 26)
         field.placeholderString = "例如 192.168.1.80"
         field.setAccessibilityLabel("电视 IP")
         let response = runKeyAlert { alert in
             alert.messageText = "手动填写电视 IP"
-            alert.informativeText = "自动搜索找不到电视，或电视不在本机 /24 网段时，可直接填写局域网 IPv4。保存前会探测该地址的音量接口。"
+            alert.informativeText = "在电视的「设置 → 网络」查看 IPv4 地址。只填地址，无需端口。连接时会尝试读取电视音量。"
             alert.accessoryView = field
             alert.addButton(withTitle: "连接")
             alert.addButton(withTitle: "取消")
@@ -523,24 +601,38 @@ import VolumeCore
             refreshPanel()
             return
         }
+        lastManualHost = host
         searching = true
+        panelModel.networkCheck = .checking
         menuMessage = "正在连接 \(host)…"
         refreshPanel()
         discovery?.cancel()
         discovery = Task { [weak self] in
             guard let self else { return }
-            let live = await TVDiscovery.probe(host: host, session: TVDiscovery.session())
+            let response = await TVDiscovery.probeResult(host: host, session: TVDiscovery.session())
+            guard !Task.isCancelled else { return }
+            let denied = response == .unreachable ? await LocalNetworkAccess.accessDenied(to: host) : false
             guard !Task.isCancelled else { return }
             self.searching = false
-            if let live {
+            self.discoveryLog.notice("Manual connection: reachable=\(response != .unreachable) unsupported=\(response == .unsupported) denied=\(denied)")
+            if case .found(let live) = response {
+                self.markNetworkAvailable()
                 if !self.televisions.contains(where: { $0.host == live.host }) {
                     self.televisions.insert(live, at: 0)
                 } else if let index = self.televisions.firstIndex(where: { $0.host == live.host }) {
                     self.televisions[index] = live
                 }
+                if self.panelModel.guideStep == .network { self.panelModel.guideStep = .devices }
                 self.selectTV(live)
             } else {
-                self.menuMessage = "无法连接 \(host)：请确认电视开机、同一局域网，且 6095 端口可达"
+                self.panelModel.networkCheck = .result(readVolume: false, hasLAN: !TVDiscovery.localHosts().isEmpty, policyDenied: denied)
+                if denied {
+                    self.menuMessage = "macOS 阻止了本地网络访问，请在系统设置中允许。"
+                } else if response == .unsupported {
+                    self.menuMessage = "\(host) 有响应，但未能确认小米电视的音量接口。请核对地址和电视型号。"
+                } else {
+                    self.menuMessage = "\(host) 的音量服务没有响应。请核对电视 IP、网络连接和设备隔离设置。"
+                }
                 self.refreshPanel()
             }
         }
@@ -553,15 +645,17 @@ import VolumeCore
         applySelectionIfReady()
     }
 
-    /// Persist and enable as soon as both a television and an output are chosen.
+    /// Only an already running session can change devices without explicit activation.
     private func applySelectionIfReady() {
         guard !activating,
               let tv = selectedTV,
               let uid = selectedOutputUID,
               ((try? ProxyDevice.outputs()) ?? []).contains(where: { $0.uid == uid }) else { return }
         let defaults = UserDefaults.standard
-        if worker != nil,
-           defaults.string(forKey: "TVHost") == tv.host,
+        guard SetupStep.mayApplySelection(guideOpen: panelModel.guideStep != nil, hasSession: worker != nil,
+            pending: defaults.bool(forKey: "PendingActivation"),
+            componentReady: AudioSetup.isReady && ProxyDevice.supportsDeviceIcons) else { return }
+        if defaults.string(forKey: "TVHost") == tv.host,
            defaults.string(forKey: "OutputUID") == uid,
            !defaults.bool(forKey: "PendingActivation") {
             return
@@ -604,6 +698,10 @@ import VolumeCore
         }
         xhflowReachable = true
         xhflowNeedsPairing = false
+        if host == resolvedXHFlowHost() {
+            panelModel.tvSoftware.receive(host: host, version: result.status.appVersion)
+            if panelOpen { panelModel.tvSoftware.checkIfDue() }
+        }
         return result.status
     }
 
@@ -647,6 +745,7 @@ import VolumeCore
 
     private func setXHFlowPairing() {
         panel.dismiss()
+        defer { presentGuideIfNeeded() }
         // Fallback only: companion auto-pair is the primary path.
         if let token = clipboardXHFlowToken() {
             applyXHFlowToken(token)
@@ -680,6 +779,7 @@ import VolumeCore
 
     private func setManualXHFlowHost() {
         panel.dismiss()
+        defer { presentGuideIfNeeded() }
         let field = NSTextField(string: preferences.xhflowManualHost ?? resolvedXHFlowHost() ?? "")
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 26)
         field.placeholderString = "例如 192.168.1.80"
@@ -743,35 +843,23 @@ import VolumeCore
             xhflowNeedsPairing = true
             sourceMessage = error.localizedDescription
             sceneMessage = error.localizedDescription
-            offerXHFlowPairingIfNeeded()
+            // Pairing is optional. Show the QR action on demand instead of
+            // presenting a modal (or reading the clipboard) during volume setup.
         } else {
             sourceMessage = error.localizedDescription
         }
     }
 
-    private func offerXHFlowPairingIfNeeded() {
-        guard xhflowNeedsPairing, resolvedXHFlowHost() != nil else { return }
-        // Last-resort clipboard QR if the user already copied it.
-        if let token = clipboardXHFlowToken() {
-            applyXHFlowToken(token)
-            return
-        }
-        guard !didOfferXHFlowPairingThisLaunch,
-              !preferences.xhflowPairingPromptSuppressed else { return }
-        didOfferXHFlowPairingThisLaunch = true
-        DispatchQueue.main.async { [weak self] in
-            self?.setXHFlowPairing()
-        }
-    }
-
     private func toggleWindowMove() {
-        let enabling = !preferences.windowMoveOnAway
-        if enabling {
-            // Re-enable clears “don’t ask again” so the next launches can solicit again.
-            preferences.accessibilityPromptSuppressed = false
-            _ = ensureAccessibilityPermission(promptIfNeeded: true)
-        }
         preferences.windowMoveOnAway.toggle()
+        checkAccessibilityTask?.cancel()
+        if preferences.windowMoveOnAway {
+            preferences.accessibilityPromptSuppressed = false
+            if !WindowRelocator.isTrusted {
+                _ = WindowRelocator.requestTrust()
+                watchAccessibilityGrant()
+            }
+        }
         if !preferences.windowMoveOnAway {
             lastComputerInputActive = nil
             windowRelocator.clearSnapshots()
@@ -790,26 +878,26 @@ import VolumeCore
         refreshPanel()
     }
 
-    /// Ask for Accessibility when window move is enabled and not yet trusted.
-    @discardableResult
-    private func ensureAccessibilityPermission(promptIfNeeded: Bool) -> Bool {
-        if WindowRelocator.isTrusted {
-            preferences.accessibilityPromptSuppressed = false
-            return true
+    private func watchAccessibilityGrant() {
+        checkAccessibilityTask?.cancel()
+        checkAccessibilityTask = Task { [weak self] in
+            for _ in 0..<120 {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.preferences.windowMoveOnAway else { return }
+                if WindowRelocator.isTrusted {
+                    self.accessibilityGranted()
+                    return
+                }
+            }
         }
-        guard preferences.windowMoveOnAway else { return false }
-        guard promptIfNeeded, !preferences.accessibilityPromptSuppressed else { return false }
-        let trusted = WindowRelocator.requestTrust()
-        if trusted {
-            preferences.accessibilityPromptSuppressed = false
-            windowMoveMessage = WindowRelocator.isStageManagerEnabled
-                ? "辅助功能已授权。检测到台前调度：仅在切源时搬窗"
-                : "辅助功能已授权，窗口归位可用"
-            menuMessage = windowMoveMessage
-            applyWindowPolicy(for: sourceState, force: true)
-            refreshPanel()
-        }
-        return trusted
+    }
+
+    private func accessibilityGranted() {
+        preferences.accessibilityPromptSuppressed = false
+        windowMoveMessage = "辅助功能已授权，窗口归位可用"
+        menuMessage = windowMoveMessage
+        applyWindowPolicy(for: sourceState, force: true)
+        refreshPanel()
     }
 
     private func suppressAccessibilityPrompt() {
@@ -819,28 +907,20 @@ import VolumeCore
         refreshPanel()
     }
 
-    private func scheduleLocalNetworkCheck(remindIfDenied: Bool) {
-        localNetworkProbeTask?.cancel()
-        localNetworkProbeTask = Task { [weak self] in
-            // Let the first TV discovery pass start; that can raise the undetermined system alert.
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            guard !Task.isCancelled, let self else { return }
-            let status = await LocalNetworkAccess.probe()
-            guard !Task.isCancelled else { return }
-            switch status {
-            case .allowed:
-                self.localNetworkDenied = false
-                self.preferences.localNetworkPromptSuppressed = false
-            case .denied:
-                self.localNetworkDenied = true
-                if remindIfDenied, !self.preferences.localNetworkPromptSuppressed {
-                    self.menuMessage = "局域网访问未授权：无法发现或连接电视。请在系统设置 → 隐私与安全性 → 本地网络中允许“小米电视音量”。系统不会再次弹窗，需手动开启。"
-                }
-            case .unknown:
-                break
-            }
-            self.refreshPanel()
-        }
+    private func markNetworkAvailable() {
+        panelModel.networkCheck = .verified
+        preferences.localNetworkPromptSuppressed = false
+    }
+
+    private func checkNetworkAndDiscover() {
+        guard !activating else { return }
+        // A status panel is normally nonactivating. Put this user-initiated
+        // privacy request in the foreground, without activating at login.
+        if panelModel.guideStep == .network { NSApp.activate() }
+        menuMessage = ""
+        preferences.localNetworkPromptSuppressed = false
+        recheckNetworkOnOpen = false
+        search()
     }
 
     private func suppressLocalNetworkPrompt() {
@@ -957,12 +1037,29 @@ import VolumeCore
 
     private func search() {
         guard !activating else { return }
-        discovery?.cancel(); searching = true
+        discovery?.cancel()
+        searching = true
+        panelModel.networkCheck = .checking
         refreshPanel()
+        let preferred = selectedTV?.host ?? lastManualHost ?? UserDefaults.standard.string(forKey: "TVHost")
         discovery = Task { [weak self] in
-            let devices = await TVDiscovery.discover(preferredHost: UserDefaults.standard.string(forKey: "TVHost"))
+            let network = await LocalNetworkAccess.probe()
+            guard !Task.isCancelled else { return }
+            let hosts = TVDiscovery.localHosts()
+            var denied = network == .denied
+            // Don't probe the entire subnet when macOS has denied access.
+            let devices = denied ? [] : await TVDiscovery.discover(hosts: hosts, preferredHost: preferred)
+            guard !Task.isCancelled else { return }
+            if !denied, devices.isEmpty, let address = preferred ?? hosts.first {
+                denied = await LocalNetworkAccess.accessDenied(to: address)
+            }
             guard !Task.isCancelled, let self else { return }
-            self.televisions = devices; self.searching = false
+            self.televisions = devices
+            self.searching = false
+            let result = NetworkCheck.result(readVolume: !devices.isEmpty, hasLAN: !hosts.isEmpty, policyDenied: denied)
+            self.discoveryLog.notice("Discovery: bonjour=\(String(describing: network), privacy: .public) LAN=\(!hosts.isEmpty) TVs=\(devices.count) result=\(String(describing: result), privacy: .public)")
+            self.panelModel.networkCheck = result
+            if result == .verified { self.preferences.localNetworkPromptSuppressed = false }
             if let previous = self.selectedTV,
                let found = TVDiscovery.matching(devices, identity: previous.identity, previousHost: previous.host, previousName: previous.name) {
                 self.selectedTV = found
@@ -972,8 +1069,12 @@ import VolumeCore
     }
 
     private func save() {
-        guard !activating, let tv = selectedTV, let uid = selectedOutputUID,
-              let output = ((try? ProxyDevice.outputs()) ?? []).first(where: { $0.uid == uid }) else { return }
+        guard !activating, !searching, let tv = selectedTV, let uid = selectedOutputUID else { return }
+        guard let output = ((try? ProxyDevice.outputs()) ?? []).first(where: { $0.uid == uid }) else {
+            menuMessage = "所选设备已断开。请重新连接，或重新选择输出设备。"
+            refreshPanel()
+            return
+        }
         let defaults = UserDefaults.standard
         if defaults.string(forKey: "TVIdentity") != tv.identity || defaults.string(forKey: "TVName") != tv.name {
             preferences.sourceSwitchEnabled = false; preferences.computerInputID = nil
@@ -982,7 +1083,8 @@ import VolumeCore
         defaults.set(tv.host, forKey: "TVHost"); defaults.set(tv.name, forKey: "TVName")
         defaults.set(tv.identity, forKey: "TVIdentity"); defaults.set(output.uid, forKey: "OutputUID")
         defaults.set(true, forKey: "PendingActivation")
-        activating = true; menuMessage = ""; statusTitle = "正在启用…"
+        activating = true; menuMessage = ""; statusTitle = "正在验证电视连接…"
+        syncedVolume = nil
         discovery?.cancel(); searching = false; worker?.cancel(); sourceWorker?.cancel()
         refreshPanel()
         let previousWorker = worker
@@ -992,23 +1094,31 @@ import VolumeCore
             defer {
                 self.activating = false
                 self.refreshPanel()
+                self.presentGuideIfNeeded()
             }
             do {
+                guard let live = await TVDiscovery.probe(host: tv.host, session: TVDiscovery.session()),
+                      TVDiscovery.matching([live], identity: tv.identity, previousHost: tv.host, previousName: tv.name) != nil else {
+                    let blocked = await LocalNetworkAccess.accessDenied(to: tv.host)
+                    self.panelModel.networkCheck = .result(readVolume: false, hasLAN: !TVDiscovery.localHosts().isEmpty,
+                                                          policyDenied: blocked)
+                    throw VolumeError(blocked ? "macOS 已阻止本地网络访问，请在系统设置中允许。" :
+                        "电视的音量服务没有响应。请核对电视电源、IP 和局域网连接，再重新搜索。")
+                }
+                self.markNetworkAvailable()
                 try await AudioSetup.ensureReady { self.statusTitle = $0; self.refreshPanel() }
                 try ProxyDevice.configure(outputUID: output.uid)
                 try ProxyDevice.setIcon(self.preferences.deviceIconStyle)
                 try ProxyDevice.setName(DeviceNaming.resolved(custom: self.preferences.customDeviceName, outputName: output.name))
-                guard let live = await TVDiscovery.probe(host: tv.host, session: TVDiscovery.session()),
-                      TVDiscovery.matching([live], identity: tv.identity, previousHost: tv.host, previousName: tv.name) != nil else {
-                    throw VolumeError("无法连接所选电视，请检查连接后重试或重新搜索")
-                }
                 let sync = VolumeSync(device: ProxyDevice(), tv: MiTVClient(host: tv.host))
                 await sync.tick()
                 guard sync.connected else { throw VolumeError(sync.status) }
                 if !self.preferences.sourceSwitchEnabled { try ProxyDevice.makeDefault(ProxyDevice.uid) }
                 defaults.set(false, forKey: "PendingActivation")
                 self.statusTitle = sync.status
+                self.syncedVolume = sync.currentVolume
                 self.start(activate: self.preferences.sourceSwitchEnabled)
+                if self.panelModel.guideStep == .devices { self.panelModel.guideStep = .extras }
             } catch {
                 self.statusTitle = "未启用 · 请重试"
                 self.menuMessage = error.localizedDescription
@@ -1301,6 +1411,7 @@ import VolumeCore
                     let sourceEnabled = self.preferences.sourceSwitchEnabled && self.preferences.computerInputID != nil
                     if physicalConnected && sourceEnabled && (self.sourceState == nil || Date().timeIntervalSince(self.sourceObservedAt) > 3.5) {
                         engine?.invalidate()
+                        self.syncedVolume = nil
                         self.statusTitle = "音量控制已暂停 · \(self.sourceMessage)"
                         self.item.button?.toolTip = self.statusTitle
                         if self.panelOpen { self.refreshPanel() }
@@ -1318,6 +1429,7 @@ import VolumeCore
                             } else { missingFallback = true }
                         }
                         engine?.invalidate(); configuredID = nil
+                        self.syncedVolume = nil
                         self.statusTitle = missingFallback ? "备用音频设备未连接" :
                             sourceAway ? "电视已切走 · 使用备用音频设备" : "输出设备已断开 · 等待重新连接"
                         self.item.button?.toolTip = self.statusTitle
@@ -1367,7 +1479,8 @@ import VolumeCore
                             recovery.restored(proxyUID: ProxyDevice.uid)
                         }
                         self.statusTitle = sync.status
-                        self.syncedVolume = sync.currentVolume
+                        self.syncedVolume = sync.connected ? sync.currentVolume : nil
+                        if sync.connected && !self.searching && self.panelModel.networkCheck != .verified { self.markNetworkAvailable() }
                         if !sync.connected {
                             engine = nil
                             self.syncedVolume = nil
@@ -1376,6 +1489,7 @@ import VolumeCore
                     }
                 } catch {
                     engine?.invalidate(); configuredID = nil
+                    self.syncedVolume = nil
                     self.statusTitle = "未同步 · \(error.localizedDescription)"
                 }
                 self.item.button?.toolTip = self.statusTitle
@@ -1401,7 +1515,29 @@ import VolumeCore
 
 @main struct Main {
     @MainActor static func main() throws {
-        if CommandLine.arguments.contains("--list-outputs") {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--prepare-onboarding-test"]) {
+            // Only reset the current app's service state after the operator has
+            // separately backed up and cleared the preferences domain.
+            guard UserDefaults.standard.object(forKey: "TVHost") == nil,
+                  UserDefaults.standard.object(forKey: "OutputUID") == nil,
+                  let suite = WidgetAppGroup.suite,
+                  let backup = ProcessInfo.processInfo.environment["MITV_ONBOARDING_BACKUP"] else { exit(2) }
+            let dir = URL(fileURLWithPath: backup, isDirectory: true)
+            let saved = dir.appendingPathComponent("preferences.plist")
+            guard let original = NSDictionary(contentsOf: saved), original["TVHost"] != nil else { exit(2) }
+            let keys = [WidgetAppGroup.snapshotKey, WidgetAppGroup.pendingBindKey, WidgetInputRequest.key]
+            var state = Dictionary(uniqueKeysWithValues: keys.compactMap { key in
+                suite.data(forKey: key).map { (key, $0) }
+            })
+            let login = SMAppService.mainApp.status
+            state["loginStatus"] = Data(String(login.rawValue).utf8)
+            let snapshot = try PropertyListEncoder().encode(state)
+            try snapshot.write(to: dir.appendingPathComponent("service-state.plist"), options: .withoutOverwriting)
+            for key in keys { suite.removeObject(forKey: key) }
+            suite.synchronize()
+            if login == .enabled || login == .requiresApproval { try SMAppService.mainApp.unregister() }
+            print("Login registration status", login.rawValue, "->", SMAppService.mainApp.status.rawValue)
+        } else if CommandLine.arguments.contains("--list-outputs") {
             for output in try ProxyDevice.outputs() { print("\(output.name)\t\(output.uid)") }
         } else if CommandLine.arguments.contains("--prepare-audio") {
             let app = NSApplication.shared; app.setActivationPolicy(.accessory)

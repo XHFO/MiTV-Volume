@@ -159,8 +159,22 @@ public enum XHFlowClient {
                 if input == .builtIn { return root["supportsHomeSwitch"] as? Bool == true }
                 return root["supportsInputSwitch"] as? Bool == true && ["23", "24", "29", "30"].contains(input.identifier)
             },
-            supportsCompanionPair: root["supportsCompanionPair"] as? Bool ?? false
+            supportsCompanionPair: root["supportsCompanionPair"] as? Bool ?? false,
+            appVersion: validatedVersion(root["appVersion"])
         )
+    }
+
+    private static func validatedVersion(_ raw: Any?) -> String? {
+        guard let value = raw as? String, XHFlowRelease.compare(value, value) == .orderedSame else { return nil }
+        return value
+    }
+
+    // An unknown input on the TV must not prevent a version check.
+    public static func softwareVersion(host: String, token: String, companionToken: String,
+                                       session: URLSession = session()) async throws -> String? {
+        let root = try await jsonObject(host: host, token: token, companionToken: companionToken,
+                                        path: "/api/status", method: "GET", session: session)
+        return validatedVersion(root["appVersion"])
     }
 
     public static func pairCompanion(
@@ -489,6 +503,7 @@ public struct XHFlowStatus: Sendable, Equatable {
     public let savedConfigFingerprint: String?
     public let switchableInputs: [TVInputState]
     public let supportsCompanionPair: Bool
+    public let appVersion: String?
 
     public init(
         current: TVInputState,
@@ -497,7 +512,8 @@ public struct XHFlowStatus: Sendable, Equatable {
         enabled: Bool,
         savedConfigFingerprint: String?,
         switchableInputs: [TVInputState] = [],
-        supportsCompanionPair: Bool = false
+        supportsCompanionPair: Bool = false,
+        appVersion: String? = nil
     ) {
         self.current = current
         self.inputs = inputs
@@ -506,6 +522,7 @@ public struct XHFlowStatus: Sendable, Equatable {
         self.savedConfigFingerprint = savedConfigFingerprint
         self.switchableInputs = switchableInputs
         self.supportsCompanionPair = supportsCompanionPair
+        self.appVersion = appVersion
     }
 }
 

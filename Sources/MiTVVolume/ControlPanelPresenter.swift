@@ -322,6 +322,8 @@ import VolumeCore
         let handler: (NSEvent) -> Void = { [weak self] _ in
             guard let self, let panel = self.panel else { return }
             if NSApp.modalWindow != nil { return }
+            if let model = self.hosting?.rootView.model, model.guideStep != nil,
+               model.activating || model.networkCheck == .checking { return }
             let point = NSEvent.mouseLocation
             if panel.frame.contains(point) { return }
             if let buttonWindow = statusButton.window {
@@ -356,6 +358,10 @@ import VolumeCore
 }
 
 struct ControlPanelActions {
+    var showTVSoftware: (Bool) -> Void = { _ in }
+    var showGuide: (SetupStep?) -> Void = { _ in }
+    var checkNetwork: () -> Void = {}
+    var useProxy: () -> Void = {}
     var selectTV: (DiscoveredTV) -> Void = { _ in }
     var searchTVs: () -> Void = {}
     var enterTVHost: () -> Void = {}
@@ -407,7 +413,12 @@ private struct ControlPanelRoot: View {
     let dismiss: () -> Void
 
     var body: some View {
-        ControlPanelView(model: model, actions: actions, dismiss: dismiss)
-            .background(Color.clear)
+        if model.showingTVSoftware {
+            TVSoftwareView(model: model, software: model.tvSoftware, actions: actions)
+        } else if let step = model.guideStep {
+            SetupGuideView(model: model, actions: actions, step: step)
+        } else {
+            ControlPanelView(model: model, actions: actions, dismiss: dismiss)
+        }
     }
 }

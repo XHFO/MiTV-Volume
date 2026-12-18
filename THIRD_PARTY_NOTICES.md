@@ -10,7 +10,7 @@ The modified source is retained under `Driver/`. Its upstream Unlicense is prese
 
 The LAN volume protocol was studied from https://github.com/pengchujin/MiTV-Remote (reference bacb9f0). The Swift volume client in this repository is independently implemented; that project's application is not bundled.
 
-Television input-source status is read from the separately installed [XHFO/XHFlow](https://github.com/XHFO/XHFlow) app on the TV over its LAN configuration API. XHFlow itself is not bundled.
+Television input-source status is read from the separately installed [XHFO/XHFlow](https://github.com/XHFO/XHFlow) app on the TV over its LAN configuration API. The 0.13.0 distribution includes the unmodified [XHFlow 0.6.7 release APK](https://github.com/XHFO/XHFlow/releases/tag/v0.6.7) with its [MIT license](Resources/XHFlow-LICENSE.txt) for optional installation on the TV. Android SDK Platform-Tools are not bundled.
 
 ## Apple system artwork (device/interface images)
 
