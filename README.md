@@ -2,9 +2,9 @@
 
 用 macOS 系统音量滑块和音量键控制小米 / Redmi 电视，并同步电视当前音量。音频由用户指定的本地输出设备播放，音量命令通过局域网发送。
 
-**[第一次使用 · 安装、权限与操作图解](docs/GETTING_STARTED.md)** · [下载 Mac 版](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
+**[第一次使用 · 安装、权限与操作图解](docs/GETTING_STARTED.md)** · [历史版本](https://github.com/XHFO/MiTV-Volume/releases) · [验证范围](docs/VALIDATION.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-**小米电视音量 0.13.0，build 52** · [官网下载与图文教程](https://xhfo.net/projects/mitv-volume/)
+**0.13.0（Build 52）已暂停公开下载，源码和对应教程保留。** 已安装的用户可继续使用，无需回退。
 
 Mac 安装包使用 Apple Development 签名，尚未经过 Apple 公证。当前构建需 macOS 26 或更新版本，桌面小组件面向 Apple Silicon。下载前请核对 [Releases](https://github.com/XHFO/MiTV-Volume/releases) 的版本号。若下载的是 **0.10.1**，请按[旧版入口](docs/GETTING_STARTED.md#volume)操作。该版有灯光小组件，尚无「新手引导」和主动切换电视输入的卡片。
 
@@ -111,7 +111,7 @@ swift test --disable-sandbox
 
 - 音频组件基于 [briankendall/proxy-audio-device](https://github.com/briankendall/proxy-audio-device)，基线 `d3d8c8c`，保留 [Unlicense](Driver/LICENSE) 及文件原有声明。
 - 电视音量协议参考 [pengchujin/MiTV-Remote](https://github.com/pengchujin/MiTV-Remote)，参照 `bacb9f0`；本项目独立实现客户端，未打包该项目的遥控应用。
-- 电视信号源与场景预设来自 [XHFO/XHFlow](https://github.com/XHFO/XHFlow)（电视端），通过其局域网配置接口读写；0.13.0 发布包随附同版 [XH 光流 0.6.7 APK](https://github.com/XHFO/XHFlow/releases/tag/v0.6.7) 和 [MIT 许可](Resources/XHFlow-LICENSE.txt)，用于用户确认后的电视端安装。
+- 电视信号源与场景预设来自 [XHFO/XHFlow](https://github.com/XHFO/XHFlow)（电视端），通过其局域网配置接口读写；0.13.0 构建随附 [XH 光流 0.6.7](https://github.com/XHFO/XHFlow/tree/v0.6.7) 的 APK 和 [MIT 许可](Resources/XHFlow-LICENSE.txt)，用于用户确认后的电视端安装。
 
 ### 图标与外观（0.6.0 起）
 
